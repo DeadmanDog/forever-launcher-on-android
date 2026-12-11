@@ -608,3 +608,7 @@ res:screen_effects_scaling_mode_dls_desc|Schärfe- / Klarheitsdurchgang.
 533|das Archiv enthält mehr als {0} Dateien
 534|das Archiv ist entpackt größer als {0} MB
 535|der Download ist größer als {0} MB
+536|Qualcomm-Systemtreiber
+537|Der eigene Adreno-Treiber des Telefons statt TurnRIP, zum Vergleich und zur Fehlersuche. Die GPU-Modi und das Frame-Pacing von TurnRIP gelten dafür nicht.
+538|Aus Datei (.zip)
+539|Installation aus Datei

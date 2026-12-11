@@ -36,10 +36,11 @@
 | Device | Status |
 | :--- | :--- |
 | RedMagic 11 Pro (Snapdragon 8 Elite Gen 5 / Adreno 840) | Tested, the main development device |
+| RedMagic 12 Pro (SM8975 / Adreno 850) | Supported since 1.4.0 with its own driver, TurnRIP A850 |
 | Other Snapdragon 8 Elite / Adreno 8xx phones and handhelds | Expected to work, not tested |
 
 Requirements:
-- Snapdragon 8 Elite class SoC with an Adreno 8xx GPU. The bundled TurnRIP driver targets Adreno 8xx.
+- Snapdragon 8 Elite class SoC with an Adreno 8xx GPU. The bundled TurnRIP driver targets Adreno 8xx; on an Adreno 850 the app installs and uses TurnRIP A850 instead.
 - Android 10 or newer, 64-bit.
 - About 4 GB for the app and its Windows environment, plus room for the game data: about 47 GB for the full game (the same as a Battle.net install on a PC).
 
@@ -139,6 +140,7 @@ python3 -B tools/prepare_forever_release.py ../forever-launcher-release   # rele
 | ntsync-android (inside Proton) | LGPL-3.0 | [`third_party/ntsync-android`](third_party/ntsync-android) in this repository |
 | VKD3D-Proton 3.0.1 | LGPL-2.1+ | source package `vkd3d-proton-arm64-r10-source.tar.xz` |
 | TurnRIP 1.0 (Mesa Turnip) | MIT | source package `turnrip-a840-1.1.20-source.tar.xz` |
+| TurnRIP A850 (Mesa Turnip) | MIT | the driver package in `app/src/main/assets/bundled_components` carries its full source diff (`A850-COMPATIBILITY.patch`) against TurnRIP 1.1.50 |
 | DXVK 3.1.1 (Vegas) | zlib | based on VEGAS by isygold (zlib); zlib does not require the source |
 | Vulkan wrapper | MIT | [leegao/mesa-wrapper-CI](https://github.com/leegao/mesa-wrapper-CI) `e03c3486fcda`, unmodified (debug info stripped) |
 | Exec shim `libwowexec.so` | GPL-3.0 | [`app/src/main/cpp/wowexec`](app/src/main/cpp/wowexec) in this repository |
@@ -179,6 +181,7 @@ This project packages and extends other people's work:
 - **The WoW Forever RP6 community bundle**, which first ran the game in GameNative. Its Proton 11 ARM64EC build from [The412Banner/proton-wine](https://github.com/The412Banner/proton-wine/tree/e5fa703ed7f7329e20d7ede481ab185cf8b1a8b2) is the base of our Proton.
 - **[joshuatam/ntsync-android](https://github.com/joshuatam/ntsync-android)** by Joshua Tam (LGPL-3.0), the userspace ntsync our Proton uses.
 - **[arusiasotto/wow-forever-a840](https://github.com/arusiasotto/wow-forever-a840)** and **[whitebelyash/mesa-unified](https://github.com/whitebelyash/mesa-unified)** for Turnip on Adreno 8xx, the base of TurnRIP.
+- **[Droid-Deck/Drivers](https://github.com/Droid-Deck/Drivers)** for their Adreno 8xx Turnip fixes (A850 water, instruction delays, A8xx preamble values), used in TurnRIP A850.
 - **[VEGAS](https://github.com/isygold/Vegas-Private)** by isygold (Israel Agboola), the Adreno-tuned DXVK fork (via GPLAsync, zlib/libpng), the base of our DXVK builds.
 - **[WoWForeverywhere](https://github.com/YoruDev-Ryland/WoWForeverywhere)** by YoruDev-Ryland (GPL-3.0), the addon backend of the addon manager.
 - **[VKD3D-Proton](https://github.com/HansKristian-Work/vkd3d-proton)**, **[DXVK](https://github.com/doitsujin/dxvk)**, **[Wine](https://www.winehq.org/)**, **[Proton](https://github.com/ValveSoftware/Proton)**, **[Mesa](https://mesa3d.org/)**, **[PulseAudio](https://www.freedesktop.org/wiki/Software/PulseAudio/)**, **[libadrenotools](https://github.com/bylaws/libadrenotools)**, and **AMD FidelityFX Super Resolution 1** (MIT).

@@ -137,7 +137,7 @@ class WowBundledComponentsTest {
         assertFalse(WowBundledComponents.supersededDxvk(""))
     }
     @Test fun bundledAssetsContainOnlyTheCurrentRuntimeDxvkAndDriver() {
-        assertEquals(4, WowBundledComponents.bundles.size)
+        assertEquals(5, WowBundledComponents.bundles.size)
         assertEquals(WowBundledComponents.bundles.map { it.asset }.toSet(),
             context.assets.list("bundled_components")!!.toSet())
         assertEquals(1, WowBundledComponents.bundles.count {
@@ -151,14 +151,16 @@ class WowBundledComponentsTest {
         assertEquals(listOf(WowBundledComponents.DXVK_NAME),
             WowBundledComponents.bundles.filter { it.type == ContentProfile.ContentType.CONTENT_TYPE_DXVK }.map { it.name })
         // One driver: TurnRIP 1.1.29 (it supersedes the old default 1.1.14 and 1.1.15 .. 1.1.28).
-        assertEquals(listOf(WowBundledComponents.DRIVER_NAME),
+        assertEquals(listOf(WowBundledComponents.DRIVER_NAME, WowBundledComponents.A850_DRIVER_NAME),
             WowBundledComponents.bundles.filter { it.type == null }.map { it.name })
+        assertEquals(listOf(WowBundledComponents.A850_DRIVER_NAME), WowBundledComponents.bundles.filter { it.adreno850Only }.map { it.name })
     }
 
     @Test fun realPackagesImportResolveAndRepeatWithoutCreatingOrEditingContainer() {
         val status = mutableListOf<String>()
         WowBundledComponents.ensureInstalled(context, { status.add(it) })
-        assertEquals(WowBundledComponents.bundles.size, status.size)
+        assertEquals(WowBundledComponents.bundles.count { !it.adreno850Only }, status.size)
+        assertFalse(File(files, "contents/adrenotools/${WowBundledComponents.A850_DRIVER_NAME}").exists())
         assertNull(ContainerManager(context).getContainerById(WowContainerProfile.CONTAINER_ID))
         val manager = ContentsManager(context).apply { syncContents() }
         val proton = manager.getProfileByEntryName(WowBundledComponents.PROTON_ID)

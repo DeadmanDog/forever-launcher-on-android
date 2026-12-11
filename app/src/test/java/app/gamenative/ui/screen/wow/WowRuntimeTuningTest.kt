@@ -152,7 +152,7 @@ class WowRuntimeTuningTest {
         val prefs = context.getSharedPreferences(WowLaunchPolicy.PREFS, 0)
         prefs.edit().clear().commit()
         assertTrue(WowRuntimeTuning.presentIsDefault(context)); assertEquals("fifo", WowRuntimeTuning.selected(context, "present"))
-        assertEquals(0, WowRuntimeTuning.fifoDrainMode(context))
+        assertEquals(2, WowRuntimeTuning.fifoDrainMode(context)) // release: the lowest drain by default
         prefs.edit().putString("fifolatency", "low").commit(); assertEquals(1, WowRuntimeTuning.fifoDrainMode(context))
         prefs.edit().putString("fifolatency", "lowest").commit(); assertEquals(2, WowRuntimeTuning.fifoDrainMode(context))
         prefs.edit().remove("fifolatency").commit()

@@ -487,6 +487,7 @@ private fun WoWForeverScreenContent(
                         isAdreno8xx = isAdreno8xx,
                         isSamsung = Build.MANUFACTURER.equals("samsung", ignoreCase = true),
                         fullscreen = fullscreen,
+                        isAdreno850 = WowBundledComponents.isAdreno850(),
                     )
                     container = containerManager.createContainer(containerId, newContainerDefaults)
                 } else if (WowContainerProfile.prepareExistingContainer(container, gamePath) or WowContainerProfile.moveToFullscreen(container, fullscreen) or
@@ -782,7 +783,7 @@ private fun WoWForeverScreenContent(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = if (isAdreno8xxDevice(context)) "Snapdragon 8 Elite / Adreno 8xx Edition" else "Snapdragon 8 Series / Adreno 740 Edition",
+                    text = "Snapdragon 8 Series / Adreno 8XX Edition",
                     fontSize = 11.sp,
                     color = WowTheme.palette.muted,
                     textAlign = TextAlign.Center
@@ -1492,7 +1493,7 @@ private fun CheckItem(label: String, ready: Boolean) {
 private fun isAdreno8xxDevice(context: Context): Boolean {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val soc = Build.SOC_MODEL
-        if (soc.contains("SM8750", ignoreCase = true) || soc.contains("SM8850", ignoreCase = true)) return true
+        if (listOf("SM8750", "SM8850", "SM8975").any { soc.contains(it, ignoreCase = true) }) return true
     }
     return Build.HARDWARE.contains("sun", ignoreCase = true)
 }

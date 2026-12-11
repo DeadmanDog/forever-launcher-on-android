@@ -11,6 +11,7 @@ object WowComponentNames {
     private val proton = Regex("""proton-(\d+\.\d+)-(?:\d+\.\d+-)?arm64ec(?:-r?\d+)?(?:-\d+)?""", RegexOption.IGNORE_CASE)
     private val vkd3d = Regex("""(?:vkd3d-)?(?:FrontMage-)?VKD3D-Proton-(\d+\.\d+\.\d+)-ARM64-r\d+(?:-\d+)?""", RegexOption.IGNORE_CASE)
     private val turnrip = Regex("""TurnRIP A840 Performance v1\.1\.\d+""", RegexOption.IGNORE_CASE)
+    private val turnripA850 = Regex("""TurnRIP A850 Compatibility test\d+""", RegexOption.IGNORE_CASE)
 
     @JvmStatic
     fun display(id: String): String {
@@ -19,6 +20,8 @@ object WowComponentNames {
         proton.matchEntire(name)?.let { return "Proton ${it.groupValues[1]} ARM64EC" }
         vkd3d.matchEntire(name)?.let { return "VKD3D ${it.groupValues[1]}" }
         if (turnrip.matches(name)) return "TurnRIP 1.0"
+        if (turnripA850.matches(name)) return "TurnRIP A850"
+        if (name == WowDeveloperComponents.SYSTEM_DRIVER_ID) return "Qualcomm"
         return id
     }
 
@@ -39,10 +42,12 @@ object WowComponentNames {
         "Proton 11.0 ARM64EC" -> if (hungarian) "Proton 11.0 ARM64EC (Wine), Androidra készült ntsync-kel." else "Proton 11.0 ARM64EC (Wine) with ntsync for Android."
         "VKD3D 3.0.1" -> if (hungarian) "VKD3D 3.0.1 a DirectX 12-höz, Windows ARM64-re fordítva." else "VKD3D 3.0.1 for DirectX 12, built for Windows ARM64."
         "TurnRIP 1.0" -> if (hungarian) "Mesa Turnip Vulkan-driver Adreno 8xx-re, a WoW-hoz hangolva." else "Mesa Turnip Vulkan driver for Adreno 8xx, tuned for WoW."
+        "TurnRIP A850" -> if (hungarian) "Mesa Turnip Vulkan-driver Adreno 850-re, a WoW-hoz hangolva (felület- és vízjavítással)."
+            else "Mesa Turnip Vulkan driver for Adreno 850, tuned for WoW (UI and water fixes)."
         else -> original
     }
 
     /** True for the display names of the bundled components (their package descriptions are not shown). */
     @JvmStatic
-    fun isBundled(displayName: String): Boolean = displayName in setOf("DXVK 2.7.3", "DXVK 3.1.1", "Proton 11.0 ARM64EC", "VKD3D 3.0.1", "TurnRIP 1.0")
+    fun isBundled(displayName: String): Boolean = displayName in setOf("DXVK 2.7.3", "DXVK 3.1.1", "Proton 11.0 ARM64EC", "VKD3D 3.0.1", "TurnRIP 1.0", "TurnRIP A850")
 }

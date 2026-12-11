@@ -49,15 +49,18 @@ internal fun WowManagedComponents(active: Boolean, onChanged: () -> Unit, onBusy
             val c = ContainerManager(context).getContainerById("wow_forever") ?: error(t("WoW container has not been created yet", "A WoW konténer még nem jött létre"))
             val rawDrivers = WowDeveloperComponents.drivers(context)
             val driverMetadata = rawDrivers.associate { entry -> entry.id to JSONObject(File(entry.directory, "meta.json").readText()) }
-            val drivers = rawDrivers.map { it.copy(description = driverMetadata.getValue(it.id).optString("description")) }
+            val drivers = rawDrivers.map { it.copy(description = driverMetadata.getValue(it.id).optString("description")) } + WowDeveloperComponents.systemDriverEntry
             val runtimes = WowDeveloperComponents.runtimeProfiles(context)
             val all = drivers + runtimes.map {
                 WowDeveloperComponents.Entry(WowDeveloperComponents.Kind.RUNTIME, WowDeveloperComponents.runtimeId(it), it.desc.orEmpty(), ContentsManager.getInstallDir(context, it))
             }
-            val names = drivers.associate { e ->
+            val names = drivers.filter { it.id != WowDeveloperComponents.SYSTEM_DRIVER_ID }.associate { e ->
                 val meta = driverMetadata.getValue(e.id)
                 e.id to (WowComponentNames.display(meta.optString("name", e.id)) to WowComponentNames.description(meta.optString("name", e.id), meta.optString("driverVersion", e.description), hungarian, languageCode))
-            } + runtimes.associate { p ->
+            } + mapOf(WowDeveloperComponents.SYSTEM_DRIVER_ID to (t("Qualcomm system driver", "Gyári Qualcomm driver") to
+                t("The phone's own Adreno driver instead of TurnRIP, for comparison and troubleshooting. TurnRIP's GPU modes and frame pacing do not apply to it.",
+                    "A telefon saját Adreno drivere a TurnRIP helyett, összehasonlításhoz és hibakereséshez. A TurnRIP GPU-módjai és képkocka-ütemezése nem vonatkoznak rá."))) +
+                runtimes.associate { p ->
                 WowDeveloperComponents.runtimeId(p) to (WowComponentNames.display(p.verName).let { if (it == p.verName) runtimeDisplayName(it) else it } to WowComponentNames.description(p.verName, "ARM64EC", hungarian, languageCode))
             }
             Pair(all, Triple(WowComponentSelection.driverCurrent(c.graphicsDriverConfig, c.graphicsDriverVersion), c.wineVersion, names))
@@ -133,7 +136,7 @@ internal fun WowManagedComponents(active: Boolean, onChanged: () -> Unit, onBusy
                 importRuntime = !isDriver; busy = true; onBusyChanged(true)
                 try { picker.launch(arrayOf("*/*")) } catch (e: Exception) { busy = false; onBusyChanged(false); message = e.message }
             }) { Text(if (isDriver) tx("Import driver", "Driver importálása") else tx("Import Wine/Proton WCP", "Wine/Proton WCP importálása")) }
-            TextButton(enabled = !busy && !active && group.any { it.id != state.current }, onClick = { deleteFrom = kind }) {
+            TextButton(enabled = !busy && !active && group.any { it.id != state.current && it.id != WowDeveloperComponents.SYSTEM_DRIVER_ID }, onClick = { deleteFrom = kind }) {
                 Text(if (isDriver) tx("Delete driver", "Driver törlése") else tx("Delete runtime", "Runtime törlése"))
             }
             }
@@ -157,7 +160,8 @@ internal fun WowManagedComponents(active: Boolean, onChanged: () -> Unit, onBusy
                 pendingApply = null
                 operation {
                     val c = ContainerManager(context).getContainerById("wow_forever") ?: error(t("Container missing.", "A konténer hiányzik."))
-                    if (isDriver) WowDeveloperComponents.applyDriver(c, entry) else WowDeveloperComponents.applyRuntime(context, c, entry.id)
+                    if (isDriver && entry.id == WowDeveloperComponents.SYSTEM_DRIVER_ID) WowDeveloperComponents.applySystemDriver(c)
+                    else if (isDriver) WowDeveloperComponents.applyDriver(c, entry) else WowDeveloperComponents.applyRuntime(context, c, entry.id)
                 }
             }) { Text(tx("Switch", "Váltás")) } },
             dismissButton = { TextButton(onClick = { pendingApply = null; revert(entry) }) { Text(tx("Cancel", "Mégse")) } })
@@ -165,7 +169,7 @@ internal fun WowManagedComponents(active: Boolean, onChanged: () -> Unit, onBusy
     deleteFrom?.let { kind ->
         val state = if (kind == WowDeveloperComponents.Kind.TURNIP) driverState else runtimeState
         WowDeleteChooser(if (kind == WowDeveloperComponents.Kind.TURNIP) tx("Delete which driver?", "Melyik drivert törlöd?") else tx("Delete which runtime?", "Melyik runtime-ot törlöd?"),
-            entries.filter { it.kind == kind && it.id != state.current }.map { it.id to (labels[it.id]?.first ?: it.id) },
+            entries.filter { it.kind == kind && it.id != state.current && it.id != WowDeveloperComponents.SYSTEM_DRIVER_ID }.map { it.id to (labels[it.id]?.first ?: it.id) },
             onPick = { id -> deleteFrom = null; pendingDelete = entries.singleOrNull { it.kind == kind && it.id == id } }, onDismiss = { deleteFrom = null })
     }
     pendingDelete?.let { entry ->

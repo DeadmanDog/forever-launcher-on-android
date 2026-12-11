@@ -1842,6 +1842,12 @@
    "WowAddonsPage.kt"
   ]
  },
+ "Qualcomm system driver": {
+  "hu": "Gyári Qualcomm driver",
+  "files": [
+   "WowManagedComponents.kt"
+  ]
+ },
  "Quests & leveling": {
   "hu": "Küldetések és szintlépés",
   "files": [
@@ -2398,6 +2404,12 @@
   "hu": "A kezdőoldal és ezek a beállítások nyelve.",
   "files": [
    "WowSettingsDialog.kt"
+  ]
+ },
+ "The phone's own Adreno driver instead of TurnRIP, for comparison and troubleshooting. TurnRIP's GPU modes and frame pacing do not apply to it.": {
+  "hu": "A telefon saját Adreno drivere a TurnRIP helyett, összehasonlításhoz és hibakereséshez. A TurnRIP GPU-módjai és képkocka-ütemezése nem vonatkoznak rá.",
+  "files": [
+   "WowManagedComponents.kt"
   ]
  },
  "The previous game session is still closing. Try again in a moment.": {

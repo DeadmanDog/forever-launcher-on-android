@@ -20,6 +20,9 @@ internal object WowBundledComponents {
     const val DXVK_NAME = "Vegas-3.1.1-wow-arm64-hybrid-gamenative-r66"
     /** The only bundled driver: TurnRIP 1.1.14 + community A8xx fixes (1.1.15) + 1.1.16 + 1.1.17 + 1.1.18 (A830 check) + 1.1.19 (wait-any mixed list, unsorted binding flags) + 1.1.20 (no diagnostic counter atomics without TU_STATS_FILE) + 1.1.21 (compositor pacing threads no longer steer the wait boost) + 1.1.22 (TU_KGSL_WAITBOOST_PRESENT_STEERS for DX12 under Gamescope) + 1.1.24 (TU_KGSL_WAITBOOST_VKD3D_STEERS: VKD3D waits steer under DX12 latency 1; helper_ms stats) + 1.1.25 (TU_KGSL_WAITBOOST_FRAME_STEER) + 1.1.26 (frame steering holds the GPU-wait share at 60-80% of the frame: only the clock the frame rate needs) + 1.1.27 (a single late frame, WoW's own CPU hitch, no longer raises it) + 1.1.28 (TU_FPS_FILE: a limit changed in the running game retargets ADPF and frame steering) + 1.1.29 (the panel refresh in TU_FPS_FILE: frames on the vsync grid are not late) + 1.1.30 (opt-in GPU profile: TU_PROFILE_SAMPLE_MS samples u_trace, per-second API counters in TU_STATS_FILE) + 1.1.31 (WoW: GMEM or sysmem measured per render pass instead of the DX driconf prefer_sysmem; redundancy counters) + 1.1.32 (a descriptor bind that changes nothing is skipped: 98% of WoW DX12's binds) + 1.1.33 (shader caches survive driver updates: keyed on the shader epoch, not the build id; desc_why counters) + 1.1.34 (push reuse, removed in 1.1.35: 0.05% hit) + 1.1.35 (compute shader statistics with diagnostics; its disassembly crashed: black screen) + 1.1.36 (raw instruction words instead) + 1.1.37 (Balanced follows the frame rate first: no lower clock while frames miss the target) + 1.1.38 (only the clock steps that shorten the frames; never trades frame rate) + 1.1.39 (WoW CPU hitches no longer pull it to the maximum) + 1.1.40 (upstream Mesa: autotune memory ordering, A8xx LRZ fast-clear; its occlusion-query change undone in 1.1.41) + 1.1.42 (A8xx double threadsize off) + 1.1.43 (= 1.1.40 again: the band and flicker are WoW's CMAA2, not the driver) + 1.1.44 (a frame signalled by two threads is counted once: atomic frame dedupe) + 1.1.45 (an out-of-order frame time no longer resets frame steering) + 1.1.46 (a GPU wait that ended before the current window is counted in it, not as a false idle window) + 1.1.47 (Balanced keeps the frame rate in heavy and vsync-stepped scenes: five fixes from a Balanced-vs-maximum sweep) + 1.1.48 (a heavy scene gets a first raise as large as its frames are slow) + 1.1.49 (Balanced: a hold ends on a heavier scene, a new limit forgets the old floor, 60 FPS on 144 Hz no longer saws the clock, CPU jitter steps the hold up) + 1.1.50 (CPU-bound scenes: longer holds instead of re-probing the maximum every 8.5 s; a reference for the hold after a futile jump). */
     const val DRIVER_NAME = "TurnRIP A840 Performance v1.1.50"
+    /** 1.3.5: the Adreno 850 driver (TurnRIP 1.1.50 + the A850 fixes of test3..test8 + Droid-Deck #49/#50/#51 + A8XX preamble values; 1.3.6: test10; 1.3.7: test11 = TU_MEM_FILE; 1.3.9: test12 = A850 deep round), installed and used only on an Adreno 850. */
+    const val A850_DRIVER_TEST = 12
+    const val A850_DRIVER_NAME = "TurnRIP A850 Compatibility test12"
     /** The only bundled VKD3D: r2 + one fallback pipeline compile per PSO (r3) + fence/query/OOM fixes (r4) + swapchain OOM/cleanup fixes (r5) + fallback variants compiled in parallel (r6) + disk-cache merge recovery, worker wait and short-write fixes (r7) + no busy retry when the worker cannot grow its queue (r8) + upstream WoW MSAA workaround (also for Wow-ARM64.exe / Wow-ARM64.exe), no CPU fence waits on the shared Turnip queue, racy fence signal order (r9) + depth/stencil barrier fusion, disjoint copy rectangles, sparse-fallback leak (r10) + VKD3D_REPORT_DISCRETE: the GPU reported as not UMA, for WoW's DX12 render scale above 100% (r11) + with it the dedicated-GPU heap layout accepted (r12). */
     const val VKD3D_NAME = "VKD3D-Proton-3.0.1-ARM64-r15"
     const val VKD3D_VERSION_CODE = 15
@@ -31,7 +34,7 @@ internal object WowBundledComponents {
     const val DXVK_ID = "dxvk-$DXVK_VERSION"
 
     data class Bundle(val asset: String, val name: String, val sha256: String, val type: ContentProfile.ContentType?, val versionCode: Int? = null,
-                      val experimental: Boolean = false)
+                      val experimental: Boolean = false, val adreno850Only: Boolean = false)
 
     val bundles = listOf(
         Bundle("VKD3D-Proton-ARM64-r15.wcp", VKD3D_NAME, "7cef4d83f2ba3a44c5e146c476ee7b6bd74b9c89533b9439d3d8c99cf3bb6a93", ContentProfile.ContentType.CONTENT_TYPE_VKD3D),
@@ -42,6 +45,8 @@ internal object WowBundledComponents {
             DXVK_VERSION_CODE),
         Bundle("TurnRIP-A840-Performance-v1.1.50.zip", DRIVER_NAME,
             "108ea39be11203768ef9d8f11af2aa611bdd2c9b7043961cad936eedbde394d8", null),
+        Bundle("TurnRIP-A850-Compatibility-test12.zip", A850_DRIVER_NAME,
+            "4d90c7372310158859621965e05235c704fb9e4cbbbe836cdfef4e8aec91b33e", null, adreno850Only = true),
     )
     val protectedNames = bundles.map { it.name }.toSet()
 
@@ -52,6 +57,13 @@ internal object WowBundledComponents {
     private val bundledDxvk3 = Regex("""dxvk-Vegas-3\.1\.1-wow-arm64-hybrid-gamenative-r(\d+)-(\d+)""", RegexOption.IGNORE_CASE)
     private val bundledDxvk2 = Regex("""dxvk-Vegas-2\.7\.3-wow-arm64-hybrid-gamenative-r(\d+)-(\d+)""", RegexOption.IGNORE_CASE)
     private val bundledDriver = Regex("""TurnRIP A840 Performance v1\.1\.(\d+)""")
+    private val a850Driver = Regex("""TurnRIP A850 Compatibility test(\d+)""")
+
+    /** This phone is an Adreno 850 (KGSL model, or the SoC when the model is not readable). */
+    fun isAdreno850(gpuModel: String? = WowRuntimeTuning.gpuModel()): Boolean = gpuModel?.contains("850") == true
+
+    /** The bundled driver a new or upgraded container uses on this GPU. */
+    fun defaultDriver(adreno850: Boolean): String = if (adreno850) A850_DRIVER_NAME else DRIVER_NAME
 
     /** An earlier bundled Proton (r26, r27 ...) that this build's Proton replaces; a runtime the player imported is never matched. */
     fun supersededProton(id: String): Boolean =
@@ -67,7 +79,19 @@ internal object WowBundledComponents {
 
     /** An earlier bundled TurnRIP (1.1.14 .. 1.1.49, and Codex's import-only 1.1.23 test) that 1.1.50 replaces; other imported drivers are kept. */
     fun supersededDriver(id: String): Boolean =
-        bundledDriver.matchEntire(id)?.let { it.groupValues[1].toInt() < 50 } ?: false
+        bundledDriver.matchEntire(id)?.let { it.groupValues[1].toInt() < 50 }
+            ?: a850Driver.matchEntire(id)?.let { it.groupValues[1].toInt() < A850_DRIVER_TEST } ?: false
+
+    /**
+     * 1.3.5: the driver a container moves to. An earlier A850 test goes to the current one; on an Adreno 850 the A840 build (no A850
+     * fixes: no UI, no water there) does too. The Qualcomm system driver and imported drivers are the player's choice and stay.
+     */
+    fun driverUpgradeTarget(current: String, adreno850: Boolean): String? = when {
+        a850Driver.matches(current) && supersededDriver(current) -> A850_DRIVER_NAME
+        adreno850 && (current == DRIVER_NAME || bundledDriver.matches(current)) -> A850_DRIVER_NAME
+        supersededDriver(current) -> DRIVER_NAME
+        else -> null
+    }
 
     /** An earlier bundled VKD3D, or any build under the old package name (the same r10 included), that this build's VKD3D replaces. */
     fun supersededVkd3d(id: String): Boolean = legacyVkd3d.matches(id) ||
@@ -111,15 +135,16 @@ internal object WowBundledComponents {
         }
         container()?.let { c ->
             val driver = com.winlator.core.KeyValueSet(c.graphicsDriverConfig).get("version").ifBlank { c.graphicsDriverVersion }
-            if (supersededDriver(driver)) try {
-                onStatus(WowI18n.pick(context, "Updating the driver to ${DRIVER_NAME.substringAfterLast(' ')}...",
-                    "A driver frissítése: ${DRIVER_NAME.substringAfterLast(' ')}..."))
-                val entry = WowDeveloperComponents.drivers(context).singleOrNull { it.id == DRIVER_NAME }
-                    ?: error("$DRIVER_NAME is not installed")
+            val target = driverUpgradeTarget(driver, isAdreno850())
+            if (target != null) try {
+                onStatus(WowI18n.pick(context, "Updating the driver to ${target.substringAfterLast(' ')}...",
+                    "A driver frissítése: ${target.substringAfterLast(' ')}..."))
+                val entry = WowDeveloperComponents.drivers(context).singleOrNull { it.id == target }
+                    ?: error("$target is not installed")
                 WowDeveloperComponents.applyDriver(c, entry)
             } catch (e: Exception) {
                 if (isSessionActive()) throw e
-                android.util.Log.w("WowBundled", "Driver upgrade to $DRIVER_NAME failed; the previous one stays", e)
+                android.util.Log.w("WowBundled", "Driver upgrade to $target failed; the previous one stays", e)
             }
         }
         val runtime = container() ?: return
@@ -226,7 +251,9 @@ internal object WowBundledComponents {
     ) = synchronized(ContentsManager.getLocalInstallLock()) {
         check(!isSessionActive()) { SESSION_ACTIVE.first }
         val manager = ContentsManager(context)
+        val adreno850 = isAdreno850()
         for (bundle in bundles) {
+            if (bundle.adreno850Only && !adreno850) continue
             if (!bundle.experimental) {
                 install(context, manager, bundle, onStatus, isSessionActive)
                 continue

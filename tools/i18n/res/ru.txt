@@ -212,3 +212,4 @@ binding_mode_simultaneous|Одновременно
 binding_mode_sequence|По очереди
 binding_sequence_delay_ms|Задержка последовательности (мс)
 binding_sequence_current_format|%1$s (%2$d мс)
+paste_text_file|Вставить текст из файла

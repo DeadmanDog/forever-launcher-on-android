@@ -28,6 +28,10 @@ internal object WowRuntimeTuning {
     fun selected(context: Context, key: String): String =
         if (key == "async" && asyncIsDefault(context)) "2"
         else if (key == "present" && presentIsDefault(context)) "fifo"
+        // WoW Forever release: the best measured setup is the default until the player picks another (the lowest FIFO latency
+        // drain: the user's measured best set on the RedMagic 11 at 60 Hz, 2026-11-07; phase-aligned pacing is the app pacer
+        // itself since 1.3.2).
+        else if (key == "fifolatency" && !context.getSharedPreferences(WowLaunchPolicy.PREFS, 0).contains(key)) "lowest"
         else context.getSharedPreferences(WowLaunchPolicy.PREFS, 0).getString(key, "").orEmpty()
             // v0.1.73+: Balanced is the GPU default, so an explicit "0" is the same choice as "". 1.1.5: so is an old Regulated "fNN"
             // (or anything else but Performance), which would otherwise leave PWR_MAX to TurnRIP's default: the maximum clock.
@@ -192,6 +196,7 @@ internal object WowRuntimeTuning {
 
     /** The device id the Adreno reports itself (Mesa/Freedreno chip ids); null for models not in the table. */
     fun realGpuDeviceId(gpuModel: String?): String? = when (Regex("""\d{3}""").find(gpuModel.orEmpty())?.value) {
+        "850" -> "44051431"
         "840" -> "44050a31"
         "830" -> "44050001"
         "750" -> "43051401"
@@ -290,6 +295,51 @@ internal object WowRuntimeTuning {
         if (enabled) env.remove("WINE_EVENT_POOL") else env.put("WINE_EVENT_POOL", "0")
     }
 
+    /**
+     * 1.3.3 (user, Adreno 850 in Darkshore): Balanced held the TurnRIP wait-boost floor at 97-100 (frame jitter, not a slow GPU), ~10 W.
+     * With TU_KGSL_WAITBOOST=0 the system DCVS kept 60 FPS with the same >40 ms hitch count (42 vs 46) and the player measured
+     * a much lower draw. So on the Adreno 850 Balanced leaves the clock to the system; Performance and other GPUs are unchanged.
+     * A saved TU_KGSL_WAITBOOST wins.
+     */
+    fun applyBalancedSystemDcvs(env: EnvVars, saved: EnvVars, gpuModel: String?) {
+        if (saved.has("TU_KGSL_WAITBOOST")) return
+        val model = Regex("""\d{3}""").find(gpuModel.orEmpty())?.value
+        if (model == "850" && env.get("TU_KGSL_PWR_MAX").trim() != "1") env.put("TU_KGSL_WAITBOOST", "0")
+    }
+
+    /**
+     * 1.3.7 (A850 1.3.5/1.3.6 diags): with the wait boost off the system DCVS holds ~80% GPU busy, not the frame deadline: heavy
+     * Darkshore scenes took 20-22 ms of GPU time per frame (12.8 ms with the boost) and dropped frames. TU_KGSL_TARGET_FPS registers
+     * KGSL's game DCVS profile with the frame-rate target (the driver already tags each frame's end), so the system governor
+     * clocks for the deadline. Only where the wait boost is off; a saved value wins.
+     */
+    fun applyDcvsTarget(env: EnvVars, saved: EnvVars, target: Int) {
+        if (env.get("TU_KGSL_WAITBOOST").trim() != "0" || target !in 1..1000) return
+        if (!saved.has("TU_KGSL_TARGET_FPS")) env.put("TU_KGSL_TARGET_FPS", target.toString())
+        for ((name, value) in DCVS_PROFILE_850) if (!saved.has(name)) env.put(name, value)
+    }
+
+    /**
+     * A850 power round (docs/runtime-archive/A850-DEEP-ROUND-power-dcvs.md). Stage A: the GMU gets frame boundaries
+     * (TU_KGSL_EOF_FENCE: WoW's Wine/X11 path never sends the WSI marker, so no frame was ever tagged), the profile votes up
+     * when frames are tight (strict_frame) and may jump several levels at once (non-linear ramp up). Stage B, only if stage A
+     * still drops frames: TU_KGSL_DCVS_PENALTY_UP=70 / TU_KGSL_DCVS_PENALTY_DOWN=55 typed into Environment Variables.
+     */
+    val DCVS_PROFILE_850 = listOf(
+        "TU_KGSL_EOF_FENCE" to "1",
+        "TU_KGSL_DCVS_STRICT_FRAME" to "1",
+        "TU_KGSL_DCVS_RAMP_UP" to "1",
+    )
+
+    /** 1.3.7: TurnRIP A850 test11 writes the game's Vulkan memory to <file>.<pid> every second (HUD VRAM); old files go first. */
+    fun memFile(context: Context) = java.io.File(context.filesDir, "turnrip-mem")
+
+    fun applyMemFile(env: EnvVars, saved: EnvVars, file: java.io.File) {
+        if (saved.has("TU_MEM_FILE")) return
+        file.parentFile?.listFiles { f -> f.name.startsWith(file.name + ".") }?.forEach { it.delete() }
+        env.put("TU_MEM_FILE", file.absolutePath)
+    }
+
     /** Saved WINE_CPU_EFFICIENCY wins; OFF removes an inherited value. */
     fun applyCpuClasses(env: EnvVars, saved: EnvVars, enabled: Boolean) {
         if (saved.has("WINE_CPU_EFFICIENCY")) return
@@ -297,6 +347,25 @@ internal object WowRuntimeTuning {
     }
 
     /** The Adreno model text from sysfs ("Adreno (TM) 840"), or null. */
+    /**
+     * 1.3.4: the Adreno model from the SoC when KGSL's gpu_model is unreadable (RedMagic 12 Pro / SM8975: SELinux denies it, so
+     * 1.3.3's Adreno 850 rules never applied there).
+     */
+    fun socGpuModel(socModel: String?): String? = when (socModel.orEmpty().uppercase()) {
+        "SM8975" -> "Adreno (TM) 850"
+        "SM8850" -> "Adreno (TM) 840"
+        "SM8750" -> "Adreno (TM) 830"
+        "SM8650" -> "Adreno (TM) 750"
+        "SM8550" -> "Adreno (TM) 740"
+        else -> null
+    }
+
+    /** KGSL's model text, else the SoC's Adreno ([socGpuModel]). */
+    fun gpuModel(): String? = kgslGpuModel() ?: socGpuModel(socModel())
+
+    /** Build.SOC_MODEL exists from Android 12 (API 31); reading it on Android 8..11 throws NoSuchFieldError. */
+    fun socModel(): String = if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL.orEmpty() else ""
+
     fun kgslGpuModel(): String? = listOf("/sys/class/kgsl/kgsl-3d0/gpu_model", "/sys/class/kgsl/kgsl-3d0/devfreq/device/gpu_model")
         .firstNotNullOfOrNull { runCatching { java.io.File(it).readText().trim() }.getOrNull()?.takeIf { text -> text.isNotEmpty() } }
 
@@ -461,10 +530,12 @@ internal object WowRuntimeTuning {
         applyVegasBindSkip(env, EnvVars(container.envVars), WowLaunchPolicy.enabled(context, VEGAS_BINDSKIP))
         applyHybridGpl(env, EnvVars(container.envVars), WowLaunchPolicy.enabled(context, HYBRID_GPL))
         // 1.3.6 (user): the game always sees this phone's own Snapdragon and Adreno (the choices are gone; typed values still win).
-        applyCpuIdentity(env, EnvVars(container.envVars), android.os.Build.SOC_MODEL.orEmpty())
+        applyCpuIdentity(env, EnvVars(container.envVars), socModel())
         applyCpuClasses(env, EnvVars(container.envVars), WowLaunchPolicy.enabled(context, CPU_CLASSES))
         applyEventPool(env, EnvVars(container.envVars), WowLaunchPolicy.enabled(context, EVENT_POOL))
-        applyGpuIdentity(env, EnvVars(container.envVars), kgslGpuModel())
+        val gpuModel = gpuModel()
+        applyGpuIdentity(env, EnvVars(container.envVars), gpuModel)
+        applyBalancedSystemDcvs(env, EnvVars(container.envVars), gpuModel)
         // These probes are launch-local and share the existing diagnostic switch. OFF removes
         // inherited paths too, while the saved container environment remains untouched.
         applyDiagnosticStats(env, EnvVars(container.envVars), WowDiagnostics.enabled(context))
@@ -483,6 +554,8 @@ internal object WowRuntimeTuning {
         val hz = panelHz(context)
         val running = driverTarget(if (apiLimit > 0) apiLimit else target(container), hz)
         applyAdpfTarget(env, EnvVars(container.envVars), running)
+        applyDcvsTarget(env, EnvVars(container.envVars), running)
+        if (launch) applyMemFile(env, EnvVars(container.envVars), memFile(context))
         // TurnRIP 1.1.28+: the limit changed in the running game reaches the driver through this file (see writeFpsFile).
         if (!EnvVars(container.envVars).has("TU_FPS_FILE")) {
             val file = fpsFile(context)

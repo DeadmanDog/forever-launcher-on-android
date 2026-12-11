@@ -1085,8 +1085,36 @@ fun XServerScreen(
         }
     }
 
+    // 1.3.1: Quick Menu "Paste text from file": the file goes straight onto the game's clipboard and the game gets Ctrl+V
+    // (GameTextPaste). Import strings of a megabyte and more never fit the phone's keyboard or clipboard.
+    val pasteTextFileLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val server = xServerView?.getxServer()
+        if (uri != null && server != null) scope.launch(Dispatchers.IO) {
+            val pick = { en: String, hu: String -> app.gamenative.ui.screen.wow.WowI18n.pick(context, en, hu) }
+            val read = runCatching { context.contentResolver.openInputStream(uri)?.use { GameTextPaste.read(it) } }.getOrNull()
+            val message = when (read) {
+                is GameTextPaste.Read.Text -> {
+                    delay(1000)   // the picker paused the app: let the game take the screen and the keyboard focus again first
+                    GameTextPaste.pasteBlocking(server, read.text)
+                    pick("Pasted ${read.text.length} characters into the game (Ctrl+V).",
+                        "${read.text.length} karakter beillesztve a játékba (Ctrl+V).")
+                }
+                GameTextPaste.Read.TooLarge -> pick("The file is larger than 16 MB.", "A fájl nagyobb 16 MB-nál.")
+                GameTextPaste.Read.Empty -> pick("The file is empty.", "A fájl üres.")
+                null -> pick("The file could not be read.", "A fájlt nem sikerült beolvasni.")
+            }
+            withContext(Dispatchers.Main) { SnackbarManager.show(message) }
+        }
+    }
+
     val onQuickMenuItemSelected: (Int) -> Boolean = { itemId ->
         when (itemId) {
+            QuickMenuAction.PASTE_TEXT_FILE -> {
+                runCatching { pasteTextFileLauncher.launch(arrayOf("text/*", "application/octet-stream", "*/*")) }.isSuccess
+            }
+
             QuickMenuAction.BATTLE_NET_SIGN_IN -> {
                 bnetSignInRequestedFromOverlay = true
                 app.gamenative.ui.screen.wow.BattleNetSignIn.requested.value = true
@@ -3635,7 +3663,7 @@ private suspend fun extractGraphicsDriverFiles(
         }
     }
 
-    if (adrenoToolsDriverId !== "System") {
+    if (adrenoToolsDriverId != "System") {
         val adrenotoolsManager: AdrenotoolsManager = AdrenotoolsManager(context)
         adrenotoolsManager.setDriverById(envVars, imageFs, adrenoToolsDriverId)
     }

@@ -608,3 +608,7 @@ res:screen_effects_scaling_mode_dls_desc|銳化 / 清晰度處理。
 533|壓縮檔內檔案超過 {0} 個
 534|壓縮檔解壓後超過 {0} MB
 535|下載大小超過 {0} MB
+536|Qualcomm 系統驅動程式
+537|使用手機內建的 Adreno 驅動程式取代 TurnRIP，用於比較與排除問題。TurnRIP 的 GPU 模式與影格節奏不適用於它。
+538|從檔案 (.zip)
+539|正在從檔案安裝

@@ -12,6 +12,7 @@ class WowIdentityProfilesTest {
         assertNull(WowRuntimeTuning.realCpuName("MT6991"))
         assertEquals("Qualcomm(R) Adreno(TM) 840 GPU", WowRuntimeTuning.realGpuName("Adreno (TM) 840"))
         assertEquals("44050a31", WowRuntimeTuning.realGpuDeviceId("Adreno (TM) 840"))
+        assertEquals("44051431", WowRuntimeTuning.realGpuDeviceId("Adreno (TM) 850"))
         assertNull(WowRuntimeTuning.realGpuName(null))
         assertNull(WowRuntimeTuning.realGpuDeviceId("Adreno (TM) 999"))
     }

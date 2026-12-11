@@ -19,6 +19,8 @@ internal fun readOwnGraphicsBytes(): Long? = runCatching {
 internal class GpuMemorySampler(
     private val kgslDirectory: File = File("/sys/class/kgsl/kgsl"),
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    /** 1.3.4: the game's processes from KGSL's per-process totals (when page_alloc is denied). Not last: callers pass appGraphicsBytes as a trailing lambda. */
+    private val processBytes: () -> Long? = { null },
     private val appGraphicsBytes: () -> Long? = { null },
 ) {
     // The fallback parses /proc/self/smaps (several ms, and it holds the mmap lock the render threads need): at most every 10 s.
@@ -31,6 +33,7 @@ internal class GpuMemorySampler(
     fun bytes(): Long? {
         val pages = readBytes("page_alloc")
         if (pages != null) return pages + (readBytes("coherent") ?: 0L)
+        processBytes()?.takeIf { it > 0 }?.let { return it }
         val now = clock()
         if (fallbackAt == Long.MIN_VALUE || now - fallbackAt >= FALLBACK_INTERVAL_MS) {
             fallback = appGraphicsBytes()?.takeIf { it > 0 }

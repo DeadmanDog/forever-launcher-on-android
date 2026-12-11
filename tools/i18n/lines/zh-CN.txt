@@ -608,3 +608,7 @@ res:screen_effects_scaling_mode_dls_desc|锐化 / 清晰度处理。
 533|压缩包内文件超过 {0} 个
 534|压缩包解压后超过 {0} MB
 535|下载大小超过 {0} MB
+536|Qualcomm 系统驱动
+537|使用手机自带的 Adreno 驱动代替 TurnRIP，用于对比和排查问题。TurnRIP 的 GPU 模式和帧节奏不适用于它。
+538|从文件 (.zip)
+539|正在从文件安装

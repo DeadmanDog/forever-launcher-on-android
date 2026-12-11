@@ -305,4 +305,5 @@
     <string name="binding_mode_sequence">按顺序</string>
     <string name="binding_sequence_delay_ms">顺序延迟（毫秒）</string>
     <string name="binding_sequence_current_format">%1$s（%2$d 毫秒）</string>
+    <string name="paste_text_file">从文件粘贴文本</string>
 </resources>

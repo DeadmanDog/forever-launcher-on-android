@@ -18,11 +18,16 @@ internal object WowVkd3dCapabilities {
     fun probe(context: Context, container: Container): Report = synchronized(this) {
         require(container.graphicsDriver.equals("Wrapper", true) && container.displayRenderer == "vulkan") { "DX12 requires the existing Wrapper/Vulkan renderer." }
         val driver = com.winlator.core.KeyValueSet(container.graphicsDriverConfig).get("version")
-        val directory = File(context.filesDir, "contents/adrenotools/$driver").canonicalFile
-        require(AdrenotoolsManager.validateDriverDirectory(directory) == driver) { "Selected Vulkan driver is not installed." }
-        Native
-        val raw = nativeProbe(AppUtils.getNativeLibDir(context), directory.path + "/",
-            AdrenotoolsManager(context).getLibraryName(driver), File(context.cacheDir, "vkd3d-probe").apply { mkdirs() }.path)
+        val temporary = File(context.cacheDir, "vkd3d-probe").apply { mkdirs() }.path
+        val raw = if (driver == WowDeveloperComponents.SYSTEM_DRIVER_ID) {
+            Native
+            nativeProbe(AppUtils.getNativeLibDir(context), "", "", temporary)
+        } else {
+            val directory = File(context.filesDir, "contents/adrenotools/$driver").canonicalFile
+            require(AdrenotoolsManager.validateDriverDirectory(directory) == driver) { "Selected Vulkan driver is not installed." }
+            Native
+            nativeProbe(AppUtils.getNativeLibDir(context), directory.path + "/", AdrenotoolsManager(context).getLibraryName(driver), temporary)
+        }
         evaluate(JSONObject(raw))
     }
     fun evaluate(json: JSONObject): Report {

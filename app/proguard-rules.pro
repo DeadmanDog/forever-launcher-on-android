@@ -66,3 +66,6 @@
 -keep class androidx.lifecycle.ViewTreeViewModelStoreOwner { *; }
 
 # GameNative DRM calls these Java methods by JNI name.
+
+# 1.3.4: JNI entry points of libwow_kgsl_counters.so (KGSL GPU cycle counter for the HUD and diagnostics).
+-keep class app.gamenative.ui.widget.KgslCounters { native <methods>; }

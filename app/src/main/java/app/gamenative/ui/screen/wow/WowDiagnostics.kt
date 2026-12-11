@@ -228,6 +228,7 @@ internal object WowDiagnostics {
                 "GPU floor (TU_KGSL_GPU_FLOOR): ${env.get("TU_KGSL_GPU_FLOOR").ifBlank { "off" }}\n" +
                 "CPU ADPF (TU_ADPF / TU_ADPF_TARGET_FPS): ${env.get("TU_ADPF").ifBlank { "driver default (on, in the game process)" }} / ${env.get("TU_ADPF_TARGET_FPS").ifBlank { "60" }}\n" +
                 "GPU wait boost (TU_KGSL_WAITBOOST): ${env.get("TU_KGSL_WAITBOOST").ifBlank { "driver default (on without PWR_MAX, TurnRIP 1.0.9+)" }}, frame tagging (TU_KGSL_EOF): ${env.get("TU_KGSL_EOF").ifBlank { "driver default" }}, present thread steers (TU_KGSL_WAITBOOST_PRESENT_STEERS): ${env.get("TU_KGSL_WAITBOOST_PRESENT_STEERS").ifBlank { "off" }}, VKD3D waits steer (TU_KGSL_WAITBOOST_VKD3D_STEERS): ${env.get("TU_KGSL_WAITBOOST_VKD3D_STEERS").ifBlank { "off" }}, frame-time steering (TU_KGSL_WAITBOOST_FRAME_STEER): ${env.get("TU_KGSL_WAITBOOST_FRAME_STEER").ifBlank { "off" }}\n" +
+                "System DCVS frame target (TU_KGSL_TARGET_FPS): ${env.get("TU_KGSL_TARGET_FPS").ifBlank { "off" }}, DCVS profile (EOF_FENCE/STRICT_FRAME/RAMP_UP/PENALTY_UP/PENALTY_DOWN/MIN_MHZ): ${listOf("TU_KGSL_EOF_FENCE", "TU_KGSL_DCVS_STRICT_FRAME", "TU_KGSL_DCVS_RAMP_UP", "TU_KGSL_DCVS_PENALTY_UP", "TU_KGSL_DCVS_PENALTY_DOWN", "TU_KGSL_DCVS_MIN_MHZ").joinToString("/") { env.get(it).ifBlank { "-" } }}, driver memory file (TU_MEM_FILE): ${env.get("TU_MEM_FILE").ifBlank { "off" }}\n" +
                 "GPU profile (TurnRIP u_trace sampling): ${if (env.has("MESA_GPU_TRACES")) "${env.get("MESA_GPU_TRACES")}, ${env.get("TU_PROFILE_SAMPLE_MS").let { if (it.isBlank()) "every frame" else "2 frames every $it ms" }} -> ${env.get("MESA_GPU_TRACEFILE").ifBlank { "stdout" }.substringAfterLast('/')}" else "off"}\n" +
                 "Shader statistics (TU_SHADER_STATS_DIR): ${env.get("TU_SHADER_STATS_DIR").ifBlank { "off" }.substringAfterLast('/')}\n" +
                 "DX12 dedicated GPU report (VKD3D_REPORT_DISCRETE): ${env.get("VKD3D_REPORT_DISCRETE").ifBlank { "off" }}\n" +
@@ -245,7 +246,7 @@ internal object WowDiagnostics {
             AppLogging.runtimeEnv(env, true, detailed(context), audioDebug(context))
             synchronized(this) {
                 sampler?.close()
-                sampler=DiagnosticSampler(session,detailed(context))
+                sampler=DiagnosticSampler(session,detailed(context),context.applicationContext)
             }
             OneShotTasks.execute { try { DiagnosticSystemCapture.capture(context,File(session,"android-exits")) } catch (_:Exception) { } }
             session

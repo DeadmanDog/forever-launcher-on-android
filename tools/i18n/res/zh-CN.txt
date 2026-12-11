@@ -212,3 +212,4 @@ binding_mode_simultaneous|同时
 binding_mode_sequence|按顺序
 binding_sequence_delay_ms|顺序延迟（毫秒）
 binding_sequence_current_format|%1$s（%2$d 毫秒）
+paste_text_file|从文件粘贴文本

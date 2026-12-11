@@ -212,3 +212,4 @@ binding_mode_simultaneous|Egyszerre
 binding_mode_sequence|Sorban
 binding_sequence_delay_ms|Sorrend késleltetése (ms)
 binding_sequence_current_format|%1$s (%2$d ms)
+paste_text_file|Szöveg beillesztése fájlból

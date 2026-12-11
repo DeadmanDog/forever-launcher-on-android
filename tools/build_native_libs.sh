@@ -44,6 +44,11 @@ cp "$OUT/vr-build/libvulkan_renderer.so" "$OUT/libvulkan_renderer.so"
   "$CPP/gamenative_dns_v4mapped.c" -ldl -o "$OUT/libgamenative_dns_v4mapped.so"
 install -m 0755 "$OUT/libgamenative_dns_v4mapped.so" "$ROOT/app/src/main/jniLibs/arm64-v8a/libgamenative_dns_v4mapped.so"
 
+# 1.3.4: KGSL performance counters for the HUD and diagnostics (GPU clock where the sysfs clock is denied, Adreno 850).
+"$CC" -shared -fPIC -O2 -Wall -Werror -Wl,-z,max-page-size=16384 -s \
+  "$CPP/kgslcounters/kgsl_counters.c" -o "$OUT/libwow_kgsl_counters.so"
+install -m 0755 "$OUT/libwow_kgsl_counters.so" "$ROOT/app/src/main/jniLibs/arm64-v8a/libwow_kgsl_counters.so"
+
 for lib in libvulkan_renderer libwinlator libxconnectorpatch libwowexec; do
   install -m 0755 "$OUT/$lib.so" "$DEST/$lib.so"
   echo "installed $DEST/$lib.so ($(stat -c %s "$DEST/$lib.so") bytes)"

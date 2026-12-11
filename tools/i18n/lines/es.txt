@@ -608,3 +608,7 @@ res:screen_effects_scaling_mode_dls_desc|Pase de nitidez / claridad.
 533|el archivo contiene más de {0} ficheros
 534|el archivo descomprimido ocupa más de {0} MB
 535|la descarga supera los {0} MB
+536|Controlador del sistema Qualcomm
+537|El controlador Adreno propio del teléfono en lugar de TurnRIP, para comparar y diagnosticar problemas. Los modos de GPU y el ritmo de fotogramas de TurnRIP no se aplican.
+538|Desde archivo (.zip)
+539|Instalando desde archivo

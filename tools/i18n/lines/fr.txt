@@ -608,3 +608,7 @@ res:screen_effects_scaling_mode_dls_desc|Passe de netteté / clarté.
 533|l'archive contient plus de {0} fichiers
 534|l'archive décompressée dépasse {0} Mo
 535|le téléchargement dépasse {0} Mo
+536|Pilote système Qualcomm
+537|Le pilote Adreno d'origine du téléphone à la place de TurnRIP, pour comparer et diagnostiquer. Les modes GPU et la régulation des images de TurnRIP ne s'y appliquent pas.
+538|Depuis un fichier (.zip)
+539|Installation depuis un fichier

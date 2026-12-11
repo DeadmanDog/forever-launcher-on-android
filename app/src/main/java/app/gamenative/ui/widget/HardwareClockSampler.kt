@@ -50,6 +50,19 @@ internal class HardwareClockSampler(
     }.maxOrNull()
     fun gpuMHz(): Int? = gpuPaths.firstNotNullOfOrNull { readMHz(it, 1_000_000L) }
         ?: fixedGpuMHz.firstNotNullOfOrNull { readMHz(it, 1L) }
+        ?: counterMHz()
+
+    /** 1.3.4: when every sysfs clock is denied (Adreno 850), the GPU's own cycle counter ([KgslCounters]) between two HUD ticks. */
+    internal var readCounters: () -> KgslCounters.Sample? = KgslCounters::read
+    private var counterBefore: KgslCounters.Sample? = null
+    private var counterValue: Int? = null
+    private fun counterMHz(): Int? {
+        val now = readCounters() ?: return counterValue
+        val before = counterBefore
+        counterBefore = now
+        if (before != null) counterValue = KgslCounters.gpuMHz(before, now)
+        return counterValue
+    }
 
     private fun readMHz(file: File, unitsPerMHz: Long): Int? =
         mhz(readLong(file.path), unitsPerMHz)

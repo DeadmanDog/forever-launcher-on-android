@@ -104,8 +104,9 @@ class PerformanceHudView(
     private val cpuClockMetric = createMetricViews(MetricId.CPU_CLOCK, 0xFF80CBC4.toInt())
     private val gpuClockMetric = createMetricViews(MetricId.GPU_CLOCK, 0xFFFFAB91.toInt())
     private val vramMetric = createMetricViews(MetricId.VRAM, 0xFFB39DDB.toInt())
-    private val gpuMemorySampler = GpuMemorySampler(appGraphicsBytes = ::readOwnGraphicsBytes)
+    private val gpuMemorySampler = GpuMemorySampler(appGraphicsBytes = ::readOwnGraphicsBytes, processBytes = { GameGpuMemory.bytes() })
     private val clockSampler = HardwareClockSampler()
+    init { GameGpuMemory.driverMemFile = app.gamenative.ui.screen.wow.WowRuntimeTuning.memFile(context) }
 
     private val allMetrics = listOf(
         cpuClockMetric,

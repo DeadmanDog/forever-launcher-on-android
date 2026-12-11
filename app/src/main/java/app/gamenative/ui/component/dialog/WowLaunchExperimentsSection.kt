@@ -128,10 +128,10 @@ internal fun WowQuickTuningSection(blocked: Boolean, hybridAvailable: Boolean, d
             onSelected = { present = it })
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         TuningChoice("fifolatency", tx("FIFO latency", "FIFO késleltetés"),
-            tx("Only with FIFO. Smooth (default): frames queue up as they come, about 60 ms from frame to screen at 60 Hz, never a skipped frame. Lower (experimental): after a hitch the app takes a queued frame out (one skipped frame) and stops at the first level that works (about 43 ms). Lowest (experimental): also tries one step further each time; if that does not hold it costs one more small hitch, then the app keeps the level that held.",
-                "Csak FIFO-val. Sima (alapértelmezett): a kockák úgy állnak sorba, ahogy jönnek, 60 Hz-en kb. 60 ms a kockától a képig, soha nincs kihagyott kocka. Alacsonyabb (kísérleti): akadás után az app kivesz egy beragadt kockát (egy kihagyás), és az első működő szinten megáll (kb. 43 ms). Legalacsonyabb (kísérleti): minden alkalommal megpróbál még egy lépést lejjebb; ha az nem tart, az még egy apró akadás, utána a tartós szinten marad."),
-            listOf("" to tx("Smooth (default)", "Sima (alapértelmezett)"), "low" to tx("Lower (experimental)", "Alacsonyabb (kísérleti)"),
-                "lowest" to tx("Lowest (experimental)", "Legalacsonyabb (kísérleti)")), blocked, { error = it },
+            tx("Only with FIFO. Smooth: frames queue up as they come, about 60 ms from frame to screen at 60 Hz, never a skipped frame. Lower (experimental): after a hitch the app takes a queued frame out (one skipped frame) and stops at the first level that works (about 43 ms). Lowest (default): also tries one step further each time; if that does not hold it costs one more small hitch, then the app keeps the level that held.",
+                "Csak FIFO-val. Sima: a kockák úgy állnak sorba, ahogy jönnek, 60 Hz-en kb. 60 ms a kockától a képig, soha nincs kihagyott kocka. Alacsonyabb (kísérleti): akadás után az app kivesz egy beragadt kockát (egy kihagyás), és az első működő szinten megáll (kb. 43 ms). Legalacsonyabb (alapértelmezett): minden alkalommal megpróbál még egy lépést lejjebb; ha az nem tart, az még egy apró akadás, utána a tartós szinten marad."),
+            listOf("" to tx("Smooth", "Sima"), "low" to tx("Lower (experimental)", "Alacsonyabb (kísérleti)"),
+                "lowest" to tx("Lowest (default)", "Legalacsonyabb (alapértelmezett)")), blocked, { error = it },
             unavailable = fifoLatencyUnavailable(presentInputs, present))
         Text(tx("A value typed in Environment Variables always overrides these choices.",
             "A környezeti változókba kézzel beírt érték mindig felülírja ezeket."), style = MaterialTheme.typography.bodySmall)

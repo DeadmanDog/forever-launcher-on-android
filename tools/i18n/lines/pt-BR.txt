@@ -608,3 +608,7 @@ res:screen_effects_scaling_mode_dls_desc|Etapa de nitidez / clareza.
 533|o arquivo contém mais de {0} arquivos
 534|o arquivo descompactado passa de {0} MB
 535|o download passa de {0} MB
+536|Driver do sistema Qualcomm
+537|O driver Adreno do próprio celular no lugar do TurnRIP, para comparação e diagnóstico. Os modos de GPU e o ritmo de quadros do TurnRIP não se aplicam a ele.
+538|De arquivo (.zip)
+539|Instalando de arquivo

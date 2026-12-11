@@ -9,10 +9,11 @@ internal object WowContainerProfile {
     const val EXECUTABLE_PATH = "G:\\_forever_\\Wow-ARM64.exe"
 
     /** Complete creation profile. Never pass this JSON to an existing container's loadData. */
-    fun defaultsForNewContainer(gamePath: String, isAdreno8xx: Boolean, isSamsung: Boolean, fitsRedMagic: Boolean = false, fullscreen: String? = null): JSONObject {
+    fun defaultsForNewContainer(gamePath: String, isAdreno8xx: Boolean, isSamsung: Boolean, fitsRedMagic: Boolean = false, fullscreen: String? = null,
+                                isAdreno850: Boolean = false): JSONObject {
         // Any phone starts at its Full screen resolution (half of its display); fitsRedMagic is the older RedMagic-only form.
         val start = fullscreen ?: if (fitsRedMagic) WowDisplaySettings.REDMAGIC else null
-        val driverVersion = WowBundledComponents.DRIVER_NAME
+        val driverVersion = WowBundledComponents.defaultDriver(isAdreno850)
         val samsungEnv = if (isSamsung) " FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1" else ""
         val envVars = "WRAPPER_MAX_IMAGE_COUNT=0 MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_MAX_SIZE=512MB WINEESYNC=0 WINEFSYNC=0 WINENTSYNC=1 PROTON_NO_NTSYNC=0 PULSE_LATENCY_MSEC=40$samsungEnv"
 

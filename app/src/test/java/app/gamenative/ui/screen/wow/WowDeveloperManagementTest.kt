@@ -133,6 +133,25 @@ class WowDeveloperManagementTest {
         assertEquals(entry.id, reopened.selected)
         assertThrows(IllegalStateException::class.java) { WowDeveloperComponents.delete(context,entry) }
     }
+    @Test fun systemDriverCanBeChosenAndSwitchedBackToTurnip() {
+        val c = container()
+        val before = JSONObject(c.configFile.readText())
+        WowDeveloperComponents.applySystemDriver(c)
+        val after = JSONObject(c.configFile.readText())
+        before.keys().forEach { key -> if(key !in setOf("graphicsDriverConfig","graphicsDriverVersion")) assertEquals(key,before.get(key).toString(),after.get(key).toString()) }
+        assertEquals("System", KeyValueSet(c.graphicsDriverConfig).get("version"))
+        assertEquals("0", KeyValueSet(c.graphicsDriverConfig).get("adrenotoolsTurnip"))
+        assertEquals("high", KeyValueSet(c.graphicsDriverConfig).get("quality"))
+        assertFalse(WowContainerProfile.prepareExistingContainer(c,"/games/wow"))
+        val saved = ContainerManager(context).getContainerById(c.id)
+        assertEquals("System", WowComponentSelection.driverCurrent(saved.graphicsDriverConfig, saved.graphicsDriverVersion))
+        assertFalse(WowBundledComponents.supersededDriver("System"))
+        val entry = installedDriver()
+        WowDeveloperComponents.applyDriver(c, entry)
+        assertEquals(entry.id, KeyValueSet(c.graphicsDriverConfig).get("version"))
+        assertEquals("1", KeyValueSet(c.graphicsDriverConfig).get("adrenotoolsTurnip"))
+    }
+
     @Test fun turnipInvalidBinaryAndDuplicateAreRejected() {
         assertThrows(Exception::class.java) { WowDeveloperComponents.importDriver(context,driverZip(binary=elf(machine=62))) }
         assertTrue(WowDeveloperComponents.drivers(context).isEmpty())

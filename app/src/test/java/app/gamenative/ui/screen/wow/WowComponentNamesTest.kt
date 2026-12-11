@@ -13,6 +13,7 @@ class WowComponentNamesTest {
         assertEquals("TurnRIP 1.0", WowComponentNames.display(WowBundledComponents.DRIVER_NAME))
         assertEquals("Proton 11.0 ARM64EC", WowComponentNames.display("proton-11.0-90639.31-arm64ec"))
         assertEquals("Proton 11.0 ARM64EC", WowComponentNames.display("proton-11.0-90639.31-arm64ec-31"))
+        assertEquals("Qualcomm", WowComponentNames.display(WowDeveloperComponents.SYSTEM_DRIVER_ID))
         // Imported components keep their own names and descriptions.
         assertEquals("dxvk-custom-1", WowComponentNames.display("dxvk-custom-1"))
         assertEquals("their text", WowComponentNames.description("My DXVK 9", "their text", false))

@@ -534,5 +534,9 @@
 "These game files do not match Blizzard's original: {0}. Another app may have changed them, so the game was not started. Repair downloads the original files again.",
 "the archive holds more than {0} files",
 "the archive unpacks to more than {0} MB",
-"the download is larger than {0} MB"
+"the download is larger than {0} MB",
+"Qualcomm system driver",
+"The phone's own Adreno driver instead of TurnRIP, for comparison and troubleshooting. TurnRIP's GPU modes and frame pacing do not apply to it.",
+"From file (.zip)",
+"Installing from file"
 ]

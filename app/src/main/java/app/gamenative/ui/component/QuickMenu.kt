@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Gamepad
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.QueryStats
@@ -125,6 +126,8 @@ object QuickMenuAction {
     const val BATTLE_NET_SIGN_IN = 12
     const val PAUSE_ON_MENU = 13
     const val AUTO_BNET_SIGN_IN = 14
+    // 1.3.1: a text file straight onto the game's clipboard + Ctrl+V (guide import strings too long for the keyboard).
+    const val PASTE_TEXT_FILE = 15
 }
 
 private object QuickMenuTab {
@@ -433,6 +436,14 @@ private fun QuickMenuThemed(
                 id = QuickMenuAction.KEYBOARD,
                 icon = Icons.Default.Keyboard,
                 labelResId = R.string.keyboard,
+                accentColor = PluviaTheme.colors.accentPurple,
+            )
+        )
+        add(
+            QuickMenuItem(
+                id = QuickMenuAction.PASTE_TEXT_FILE,
+                icon = Icons.Default.ContentPaste,
+                labelResId = R.string.paste_text_file,
                 accentColor = PluviaTheme.colors.accentPurple,
             )
         )

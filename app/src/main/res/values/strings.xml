@@ -20,6 +20,7 @@
     <string name="task_manager">Task Manager</string>
     <string name="exit_game">Exit</string>
     <string name="keyboard">Keyboard</string>
+    <string name="paste_text_file">Paste text from file</string>
     <string name="battle_net_sign_in">Sign in to Battle.net</string>
     <string name="resume_game">Resume Game</string>
     <string name="extra">Extra</string>

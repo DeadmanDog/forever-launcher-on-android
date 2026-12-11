@@ -212,3 +212,4 @@ binding_mode_simultaneous|Simultáneo
 binding_mode_sequence|Secuencia
 binding_sequence_delay_ms|Retraso de secuencia (ms)
 binding_sequence_current_format|%1$s (%2$d ms)
+paste_text_file|Pegar texto desde archivo

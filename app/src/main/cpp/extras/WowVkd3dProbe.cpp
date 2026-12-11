@@ -28,8 +28,8 @@ struct Driver {
 };
 std::string probe(const char* native,const char* directory,const char* name,const char* temp) {
     Driver d;
-    d.handle=adrenotools_open_libvulkan(RTLD_NOW|RTLD_LOCAL,ADRENOTOOLS_DRIVER_CUSTOM,temp,native,directory,name,nullptr,nullptr);
-    if(!d.handle)return "{\"error\":\"Selected custom Vulkan driver could not be loaded\"}";
+    d.handle=directory[0]?adrenotools_open_libvulkan(RTLD_NOW|RTLD_LOCAL,ADRENOTOOLS_DRIVER_CUSTOM,temp,native,directory,name,nullptr,nullptr):dlopen("libvulkan.so",RTLD_NOW|RTLD_LOCAL);
+    if(!d.handle)return "{\"error\":\"Selected Vulkan driver could not be loaded\"}";
     auto gpa=(PFN_vkGetInstanceProcAddr)dlsym(d.handle,"vkGetInstanceProcAddr");
     if(!gpa)return "{\"error\":\"Vulkan dispatch is missing\"}";
     auto create=(PFN_vkCreateInstance)gpa(nullptr,"vkCreateInstance");

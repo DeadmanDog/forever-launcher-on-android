@@ -305,4 +305,5 @@
     <string name="binding_mode_sequence">Séquence</string>
     <string name="binding_sequence_delay_ms">Délai de séquence (ms)</string>
     <string name="binding_sequence_current_format">%1$s (%2$d ms)</string>
+    <string name="paste_text_file">Coller le texte d\'un fichier</string>
 </resources>

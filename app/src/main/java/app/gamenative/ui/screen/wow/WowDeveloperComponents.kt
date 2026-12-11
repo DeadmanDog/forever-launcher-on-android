@@ -172,6 +172,22 @@ internal object WowDeveloperComponents {
         } finally { ContentsManager.cleanTmpDir(context) }
     }
 
+    /** The phone's own Vulkan driver: no adrenotools library is loaded at launch (XServerScreen skips "System"). */
+    const val SYSTEM_DRIVER_ID = "System"
+    val systemDriverEntry = Entry(Kind.TURNIP, SYSTEM_DRIVER_ID, "", File(""))
+
+    fun applySystemDriver(container: Container) {
+        requireIdle()
+        require(container.id == "wow_forever") { "Not the WoW container." }
+        require(container.graphicsDriver.equals("Wrapper", true) && container.displayRenderer.equals("vulkan", true)) { "Current container must use Wrapper/Vulkan." }
+        val config = KeyValueSet(container.graphicsDriverConfig).put("version", SYSTEM_DRIVER_ID).put("adrenotoolsTurnip", "0").toString()
+        container.graphicsDriverConfig = config
+        container.graphicsDriverVersion = SYSTEM_DRIVER_ID
+        container.saveData()
+        val saved = JSONObject(container.configFile.readText())
+        check(saved.getString("graphicsDriverVersion") == SYSTEM_DRIVER_ID && saved.getString("graphicsDriverConfig") == config) { "Driver persistence validation failed." }
+    }
+
     fun applyDriver(container: Container, entry: Entry) {
         requireIdle()
         require(container.id == "wow_forever") { "Not the WoW container." }

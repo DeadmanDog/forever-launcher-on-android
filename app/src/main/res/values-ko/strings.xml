@@ -305,4 +305,5 @@
     <string name="binding_mode_sequence">순서대로</string>
     <string name="binding_sequence_delay_ms">순서 지연 (ms)</string>
     <string name="binding_sequence_current_format">%1$s (%2$d ms)</string>
+    <string name="paste_text_file">파일에서 텍스트 붙여넣기</string>
 </resources>

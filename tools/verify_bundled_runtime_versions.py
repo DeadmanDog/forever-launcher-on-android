@@ -21,8 +21,8 @@ def inspect(root):
     codes = {key: int(value) for key, value in re.findall(r'const val (\w+_VERSION_CODE) = (\d+)', source)}
     pattern = r'Bundle\("([^"]+)",\s*(\w+_NAME),\s*"([0-9a-f]{64})",\s*(?:ContentProfile\.ContentType\.CONTENT_TYPE_(\w+)|(null))(?:,\s*\w+(?:\s*=\s*\w+)?)*\)'
     bundles = re.findall(pattern, source)
-    if len(bundles) != 4:
-        raise ValueError('Expected four bundled component declarations (VKD3D, Proton, DXVK 3.1.1 only, TurnRIP); update this preflight if the schema changes.')
+    if len(bundles) != 5:
+        raise ValueError('Expected five bundled component declarations (VKD3D, Proton, DXVK 3.1.1 only, TurnRIP A840, TurnRIP A850); update this preflight if the schema changes.')
     assets = root / 'app/src/main/assets/bundled_components'
     actual = {p.name for p in assets.iterdir() if p.suffix in ('.wcp', '.zip')}
     expected = {b[0] for b in bundles}
