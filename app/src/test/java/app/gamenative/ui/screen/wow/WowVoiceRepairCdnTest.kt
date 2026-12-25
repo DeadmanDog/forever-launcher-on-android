@@ -81,7 +81,9 @@ class WowVoiceRepairCdnTest {
                 val data = payloads[key] ?: return MockResponse().setResponseCode(404)
                 val range = request.getHeader("Range")?.removePrefix("bytes=")?.split('-')
                 val response = if (range == null) data else data.copyOfRange(range[0].toInt(), range[1].toInt() + 1)
-                return MockResponse().setResponseCode(if (range == null) 200 else 206).setBody(Buffer().write(response))
+                return MockResponse().setResponseCode(if (range == null) 200 else 206).setBody(Buffer().write(response)).apply {
+                    if (range != null) setHeader("Content-Range", "bytes ${range[0]}-${range[1]}/${data.size}")
+                }
             }
         }
         server.start()

@@ -62,7 +62,8 @@ internal object WowGameConfig {
         }
         if (!configWtf.exists()) {
             configWtf.parentFile?.mkdirs()
-            writeAtomically(configWtf, defaults.entries.joinToString("\n") { "SET ${it.key} ${it.value}" } + "\n")
+            val initial = defaults.entries.map { "SET ${it.key} ${it.value}" }
+            writeAtomically(configWtf, selectGameAccount(initial, gameAccount).joinToString("\n", postfix = "\n"))
         } else {
             val before = configWtf.readLines()
             val scaled = renderScalePerApi(before, graphicsApi, File(flavorDir, "WTF/$RENDER_SCALE_MEMORY"))

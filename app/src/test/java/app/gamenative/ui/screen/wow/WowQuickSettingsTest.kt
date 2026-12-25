@@ -175,9 +175,13 @@ class WowQuickSettingsTest {
         }
         WowRuntimeTuning.save(context, "pacing", "api"); assertFalse(WowRuntimeTuning.phaseAlign(context))
         WowRuntimeTuning.save(context, "pacing", ""); assertTrue(WowRuntimeTuning.phaseAlign(context))
-        // A limiter typed by the user keeps the API path.
-        c.envVars = "DXVK_CONFIG=dxgi.maxFrameRate=45"; assertFalse(WowRuntimeTuning.appPacing(context, c))
-        c.envVars = "VKD3D_FRAME_RATE=50"; assertFalse(WowRuntimeTuning.appPacing(context, c))
+        // A limiter typed by the user keeps the API path when it applies to the selected API.
+        c.envVars = "DXVK_CONFIG=dxgi.maxFrameRate=45"
+        assertFalse(WowRuntimeTuning.appPacing(context, c))
+        c.putExtra(WowVkd3dComponents.API_KEY, WowVkd3dComponents.DX12)
+        assertTrue(WowRuntimeTuning.appPacing(context, c))
+        c.envVars = "VKD3D_FRAME_RATE=50"
+        assertFalse(WowRuntimeTuning.appPacing(context, c))
         prefs.edit().clear().commit()
     }
 

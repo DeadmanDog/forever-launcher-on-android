@@ -697,6 +697,13 @@ fun XServerScreen(
         applyFpsLimiterToEngines(effectiveFpsLimit())
     }
 
+    // Only this screen writes these fractions. Read them on first HUD use and keep drag updates
+    // in the session so a TextView layout never blocks on a DataStore read.
+    val savedHudPosition by remember { lazy {
+        android.graphics.PointF(PrefManager.performanceHudXFraction, PrefManager.performanceHudYFraction)
+    } }
+    val hudScreenLocation = remember { IntArray(2) }
+
     fun restorePerformanceHudPosition() {
         val host = performanceHudHost ?: return
         val hud = performanceHudView ?: return
@@ -710,14 +717,21 @@ fun XServerScreen(
         val spanX = maxX - minX
         val spanY = maxY - minY
         val margin = 12 * context.resources.displayMetrics.density
-        val savedX = PrefManager.performanceHudXFraction
-        val savedY = PrefManager.performanceHudYFraction
+        val savedX = savedHudPosition.x
+        val savedY = savedHudPosition.y
 
         hud.x = if (savedX in 0f..1f) minX + spanX * savedX else margin.coerceIn(minX, maxX)
         hud.y = if (savedY in 0f..1f) minY + spanY * savedY else margin.coerceIn(minY, maxY)
 
-        PrefManager.performanceHudXFraction = if (spanX > 0f) (hud.x - minX) / spanX else 0f
-        PrefManager.performanceHudYFraction = if (spanY > 0f) (hud.y - minY) / spanY else 0f
+        // Layout can run whenever HUD text changes. A valid drag position is already persisted.
+        if (savedX !in 0f..1f && spanX > 0f) {
+            savedHudPosition.x = (hud.x - minX) / spanX
+            PrefManager.performanceHudXFraction = savedHudPosition.x
+        }
+        if (savedY !in 0f..1f && spanY > 0f) {
+            savedHudPosition.y = (hud.y - minY) / spanY
+            PrefManager.performanceHudYFraction = savedHudPosition.y
+        }
     }
 
     fun movePerformanceHud(rawX: Float, rawY: Float, save: Boolean) {
@@ -725,7 +739,7 @@ fun XServerScreen(
         val hud = performanceHudView ?: return
         if (host.width <= 0 || host.height <= 0 || hud.width <= 0 || hud.height <= 0) return
 
-        val hostLocation = IntArray(2)
+        val hostLocation = hudScreenLocation
         host.getLocationOnScreen(hostLocation)
         // Same bounds as restorePerformanceHudPosition: the padded view may overhang the edge by its own padding.
         val minX = -hud.paddingLeft.toFloat()
@@ -737,8 +751,16 @@ fun XServerScreen(
         hud.y = (rawY - hostLocation[1] - performanceHudDragOffsetY).coerceIn(minY, maxY)
 
         if (save) {
-            PrefManager.performanceHudXFraction = if (maxX > minX) (hud.x - minX) / (maxX - minX) else 0f
-            PrefManager.performanceHudYFraction = if (maxY > minY) (hud.y - minY) / (maxY - minY) else 0f
+            PrefManager.batch {
+                if (maxX > minX) {
+                    savedHudPosition.x = (hud.x - minX) / (maxX - minX)
+                    PrefManager.performanceHudXFraction = savedHudPosition.x
+                }
+                if (maxY > minY) {
+                    savedHudPosition.y = (hud.y - minY) / (maxY - minY)
+                    PrefManager.performanceHudYFraction = savedHudPosition.y
+                }
+            }
         }
     }
 
@@ -1717,15 +1739,15 @@ fun XServerScreen(
                 if (hud != null) {
                     when (event.actionMasked) {
                         MotionEvent.ACTION_DOWN -> {
-                            if (hud.isShown && hud.width > 0 && hud.height > 0 && !PrefManager.performanceHudLocked) {
-                                val hudLocation = IntArray(2)
+                            if (hud.isShown && hud.width > 0 && hud.height > 0) {
+                                val hudLocation = hudScreenLocation
                                 hud.getLocationOnScreen(hudLocation)
                                 val insideHud =
                                     event.rawX >= hudLocation[0] &&
                                         event.rawX <= hudLocation[0] + hud.width &&
                                         event.rawY >= hudLocation[1] &&
                                         event.rawY <= hudLocation[1] + hud.height
-                                if (insideHud) {
+                                if (insideHud && !PrefManager.performanceHudLocked) {
                                     performanceHudTouchDownRawX = event.rawX
                                     performanceHudTouchDownRawY = event.rawY
                                     performanceHudDragOffsetX = event.rawX - hudLocation[0]

@@ -9,9 +9,15 @@ internal object WowLaunchPolicy {
     enum class Memory(val label: String) {
         SYSMEM("Sysmem"), GMEM("GMEM"), DEFAULT("Driver default")
     }
-    fun memory(context: Context): Memory = runCatching {
-        Memory.valueOf(context.getSharedPreferences(PREFS, 0).getString("memory", Memory.SYSMEM.name)!!)
-    }.getOrDefault(Memory.SYSMEM)
+    /**
+     * 1.4.1 (A850 1.4.0 diag): Sysmem is the measured best on the Adreno 840, but on the Adreno 850 the driver's own GMEM/sysmem
+     * choice is faster (GMEM wins for the large cleared passes), so a phone with an Adreno 850 defaults to Driver default. A saved
+     * choice always wins.
+     */
+    fun defaultMemory(adreno850: Boolean): Memory = if (adreno850) Memory.DEFAULT else Memory.SYSMEM
+    fun memory(context: Context, adreno850: Boolean = WowBundledComponents.isAdreno850()): Memory = runCatching {
+        context.getSharedPreferences(PREFS, 0).getString("memory", null)?.let { Memory.valueOf(it) } ?: defaultMemory(adreno850)
+    }.getOrDefault(defaultMemory(adreno850))
     fun saveMemory(context: Context, value: Memory) {
         check(!app.gamenative.PluviaApp.keepAlive) { "Stop the game before changing launch experiments." }
         check(context.getSharedPreferences(PREFS, 0).edit().putString("memory", value.name).commit())

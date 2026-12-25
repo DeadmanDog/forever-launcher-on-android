@@ -133,6 +133,9 @@ class PerformanceHudView(
         tuneMetric,
     )
 
+    private val viewsById = allMetrics.associateBy { it.id.name }
+    private var metricOrder = HudMetric.normalizeOrder(initialConfig.metricOrder)
+
     private val allTextRows = allMetrics.flatMap { listOf(it.stackedText, it.compactText) }
     private val allGraphs = allMetrics.flatMap { listOfNotNull(it.stackedGraph, it.compactGraph) }
 
@@ -165,9 +168,10 @@ class PerformanceHudView(
             return
         }
 
+        if (this.config.metricOrder != config.metricOrder) metricOrder = HudMetric.normalizeOrder(config.metricOrder)
         this.config = config
         applyAppearance()
-        lastSnapshot?.let(::applySnapshotText) ?: refreshVisibleMetrics()
+        lastSnapshot?.let(::applySnapshotText)
         refreshVisibleMetrics()
     }
 
@@ -214,7 +218,7 @@ class PerformanceHudView(
                 val rawFps = fpsProvider()
                 val currentFps = if (rawFps.isFinite()) rawFps.coerceAtLeast(0f) else 0f
                 val requested = config
-                val wantsFrameStats = requested.showFps1Low || requested.showFps01Low || requested.showFrameTime
+                val wantsFrameStats = requested.showFps1Low || requested.showFps01Low || (requested.showFrameTime && currentFps == 0f)
                 val snapshot = withContext(Dispatchers.IO) {
                     // The statistics (a copy and a sort of the window) are only asked for while a row needs them, and off the UI thread.
                     collectSnapshot(currentFps, requested, if (wantsFrameStats) frameStatsProvider() else null)
@@ -330,7 +334,7 @@ class PerformanceHudView(
     }
 
     private fun collectSnapshot(currentFps: Float, requested: PerformanceHudConfig, frameStats: FrameTimeReading?): HudSnapshot {
-        val cpuReading = if (requested.showCpuUsage || requested.showCpuUsageGraph) cpuSampler.sample() else null
+        val cpuReading = if (requested.showCpuUsage || requested.showCpuUsageGraph) cpuSampler.sample(includeFrequency = false) else null
         // A clock-to-maximum ratio (the last-resort source) is no load: neither the text nor the graph shows it.
         val cpuPercent = cpuReading?.loadPercent
         val gpuPercent = if (requested.showGpuUsage || requested.showGpuUsageGraph) gpuSampler.sample()?.percent else null
@@ -500,9 +504,8 @@ class PerformanceHudView(
     }
 
     private fun refreshVisibleMetrics() {
-        val viewsById = allMetrics.associateBy { it.id.name }
         val visibleMetrics = buildList {
-            HudMetric.normalizeOrder(config.metricOrder).forEach { metric ->
+            metricOrder.forEach { metric ->
                 viewsById[metric.name]?.let { views ->
                     addMetricIfVisible(views, metric.enabled(config) && !metric.isGraph,
                         showGraph = metric.enabled(config) && metric.isGraph)
@@ -800,23 +803,27 @@ class PerformanceHudView(
                 return
             }
 
-            val values = samples.toList()
-            val validValues = values.filter { it.isFinite() }
-            if (validValues.size < 2) {
+            var validCount = 0
+            var peak = 0f
+            for (value in samples) if (value.isFinite()) {
+                validCount++
+                peak = max(peak, value)
+            }
+            if (validCount < 2) {
                 return
             }
 
             val chartWidth = width.toFloat()
             val chartHeight = height.toFloat()
             val maxValue = when (scaleMode) {
-                GraphScaleMode.FPS_DYNAMIC -> max(GRAPH_FPS_MIN_SCALE, (validValues.maxOrNull() ?: GRAPH_FPS_MIN_SCALE) * 1.05f)
+                GraphScaleMode.FPS_DYNAMIC -> max(GRAPH_FPS_MIN_SCALE, peak * 1.05f)
                 GraphScaleMode.PERCENT_100 -> 100f
             }
-            val xStep = if (values.size > 1) chartWidth / (values.size - 1) else chartWidth
+            val xStep = chartWidth / (samples.size - 1)
 
             path.reset()
             var hasActiveSegment = false
-            values.forEachIndexed { index, value ->
+            samples.forEachIndexed { index, value ->
                 if (!value.isFinite()) {
                     hasActiveSegment = false
                     return@forEachIndexed

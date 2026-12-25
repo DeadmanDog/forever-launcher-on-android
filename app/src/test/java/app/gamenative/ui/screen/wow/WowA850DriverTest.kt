@@ -17,7 +17,7 @@ class WowA850DriverTest {
     private val a840 = WowBundledComponents.DRIVER_NAME
 
     @Test fun olderA850TestsAreSupersededTheCurrentIsNot() {
-        for (n in 1..11) assertTrue(WowBundledComponents.supersededDriver("TurnRIP A850 Compatibility test$n"))
+        for (n in 1 until WowBundledComponents.A850_DRIVER_TEST) assertTrue(WowBundledComponents.supersededDriver("TurnRIP A850 Compatibility test$n"))
         assertFalse(WowBundledComponents.supersededDriver(a850))
         assertFalse(WowBundledComponents.supersededDriver("TurnRIP A850 Custom"))
     }
@@ -30,7 +30,7 @@ class WowA850DriverTest {
 
     @Test fun upgradeTargets() {
         assertEquals(a850, WowBundledComponents.driverUpgradeTarget("TurnRIP A850 Compatibility test8", adreno850 = true))
-        assertEquals(a850, WowBundledComponents.driverUpgradeTarget("TurnRIP A850 Compatibility test8", adreno850 = false))
+        assertEquals(a840, WowBundledComponents.driverUpgradeTarget("TurnRIP A850 Compatibility test8", adreno850 = false))
         assertEquals(a850, WowBundledComponents.driverUpgradeTarget(a840, adreno850 = true))
         assertEquals(a850, WowBundledComponents.driverUpgradeTarget("TurnRIP A840 Performance v1.1.30", adreno850 = true))
         assertEquals(a840, WowBundledComponents.driverUpgradeTarget("TurnRIP A840 Performance v1.1.30", adreno850 = false))

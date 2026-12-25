@@ -1,8 +1,6 @@
 package com.winlator.xserver.extensions;
 
-import java.util.HashMap;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.LinkedHashMap;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -25,11 +23,13 @@ public final class PresentIdleHolds {
 
     private static final class Hold {
         final Runnable action;
-        ScheduledFuture<?> limit;
-        Hold(Runnable action) { this.action = action; }
+        final long deadline;
+        Hold(Runnable action, long deadline) { this.action = action; this.deadline = deadline; }
     }
 
-    private final HashMap<Long, Hold> holds = new HashMap<>();
+    private final LinkedHashMap<Long, Hold> holds = new LinkedHashMap<>();
+    private ScheduledFuture<?> alarm;
+    private long alarmGeneration;
     private long next = 1;
     private final long limitMs;
     private final Runnable onExpired;
@@ -43,19 +43,38 @@ public final class PresentIdleHolds {
     }
 
     /** Registers [action] and returns its token (never 0). */
-    public long hold(Runnable action) {
-        final Hold hold = new Hold(action);
-        final long token;
-        synchronized (this) {
-            token = next++;
-            holds.put(token, hold);
-        }
-        ScheduledFuture<?> limit = TIMER.schedule(() -> { if (runHold(token) && onExpired != null) onExpired.run(); },
-            limitMs, TimeUnit.MILLISECONDS);
-        synchronized (this) {
-            if (holds.get(token) == hold) hold.limit = limit; else limit.cancel(false);   // released meanwhile
-        }
+    public synchronized long hold(Runnable action) {
+        long token = next++;
+        long now = System.nanoTime();
+        long interval = TimeUnit.MILLISECONDS.toNanos(limitMs);
+        holds.put(token, new Hold(action, now + interval));
+        if (alarm == null) arm(interval);
         return token;
+    }
+
+    // All holds have the same timeout, so insertion order is deadline order.
+    private void arm(long delayNs) {
+        long generation = ++alarmGeneration;
+        alarm = TIMER.schedule(() -> expire(generation), Math.max(0, delayNs), TimeUnit.NANOSECONDS);
+    }
+
+    private void expire(long generation) {
+        Hold due;
+        synchronized (this) {
+            if (generation != alarmGeneration || holds.isEmpty()) return;
+            var iterator = holds.values().iterator();
+            due = iterator.next();
+            long now = System.nanoTime();
+            if (due.deadline - now > 0) {
+                arm(due.deadline - now);
+                return;
+            }
+            iterator.remove();
+            alarm = null;
+            if (iterator.hasNext()) arm(iterator.next().deadline - now);
+        }
+        try { due.action.run(); }
+        finally { if (onExpired != null) onExpired.run(); }
     }
 
     /** Runs the action of [token] if it is still held (a second call, or an unknown token, does nothing). */
@@ -65,9 +84,13 @@ public final class PresentIdleHolds {
         Hold hold;
         synchronized (this) {
             hold = holds.remove(token);
+            if (hold != null && holds.isEmpty() && alarm != null) {
+                alarmGeneration++;
+                alarm.cancel(false);
+                alarm = null;
+            }
         }
         if (hold == null) return false;
-        if (hold.limit != null) hold.limit.cancel(false);
         hold.action.run();
         return true;
     }

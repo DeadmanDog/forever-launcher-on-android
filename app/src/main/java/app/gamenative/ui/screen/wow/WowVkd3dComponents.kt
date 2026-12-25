@@ -216,6 +216,8 @@ internal object WowVkd3dComponents {
         "Vegas-3.1.1-wow-arm64-hybrid-gamenative-r65" to 65,
         // r66 = r65 plus a compare-exchange update of the measured oversleep (util_sleep.cpp); exports and DXGI code unchanged.
         "Vegas-3.1.1-wow-arm64-hybrid-gamenative-r66" to 66,
+        // r67 = r66 plus an idle-GPU flush on render pass boundaries (util_flush.cpp, VEGAS_IDLE_FLUSH=0 disables); exports and DXGI code unchanged.
+        "Vegas-3.1.1-wow-arm64-hybrid-gamenative-r67" to 67,
     )
     fun validateDxgi(context: Context, profile: ContentProfile, source: String): File {
         require(isAuditedDxgi(profile)) {

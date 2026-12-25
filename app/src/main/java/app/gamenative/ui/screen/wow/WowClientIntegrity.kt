@@ -12,7 +12,7 @@ import java.util.Locale
  *
  * Where the keys come from, most trusted first:
  *  - the app's private storage: the client file keys the downloader read from Blizzard's install manifest when it installed or
- *    updated the game ([remember]); kept per build key, so a normal launch needs no network;
+ *    updated the game ([remember]); kept per build key and region, so a normal launch needs no network;
  *  - otherwise, once per build, Blizzard's own CDN ([WowClientDownloader.officialClientKeys]: the build config is checked against its
  *    MD5 name and the manifest against the config; the CDN hosts written in .build.info are not used for this);
  *  - nothing reliable (offline, no build key): the check is skipped rather than keeping the player out of the game.
@@ -39,6 +39,7 @@ internal object WowClientIntegrity {
     sealed class Result {
         object Ok : Result()
         data class Skipped(val reason: String) : Result()
+        data class RegionalManifestUnavailable(val region: String) : Result()
         data class Mismatch(val files: List<String>) : Result()
     }
 
@@ -52,11 +53,11 @@ internal object WowClientIntegrity {
      * The keys of [buildKey] from Blizzard's own CDN, bounded by [FETCH_TIMEOUT_MS]; null when offline, slow or refused. The request
      * thread is left to end by itself after a timeout.
      */
-    fun fetchOfficialKeys(context: Context, gameRoot: File, buildKey: String): List<Pair<String, String>>? {
+    fun fetchOfficialKeys(context: Context, buildKey: String, region: String): List<Pair<String, String>>? {
         val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
         if (connectivity?.activeNetwork == null) return null
         val task = java.util.concurrent.FutureTask {
-            WowClientDownloader.officialClientKeys(buildKey, runCatching { WowClientDownloader.region(gameRoot) }.getOrNull())
+            WowClientDownloader.officialClientKeys(buildKey, region)
         }
         Thread(task, "WowClientKeys").apply { isDaemon = true; start() }
         return try {
@@ -74,23 +75,27 @@ internal object WowClientIntegrity {
         entries.filter { (path, key) ->
             WowClientDownloader.isKey(key) && '/' !in path && '\\' !in path && path != "." && path != ".." &&
                 (path.equals(PROGRAM, ignoreCase = true) || path.lowercase(Locale.ROOT).endsWith(".dll"))
-        }.map { (path, key) -> path to key.lowercase(Locale.ROOT) }
+        }.map { (path, key) -> WowClientDownloader.programPath(path) to key.lowercase(Locale.ROOT) }
 
     /** The downloader read [entries] (client file path to content key) for [buildKey] from Blizzard's install manifest. */
-    fun remember(buildKey: String, entries: List<Pair<String, String>>) {
+    fun remember(buildKey: String, region: String, entries: List<Pair<String, String>>) {
         val dir = directory ?: return
         if (!WowClientDownloader.isKey(buildKey)) return
         val kept = checked(entries)
         if (kept.none { it.first.equals(PROGRAM, ignoreCase = true) }) return
         runCatching {
             dir.mkdirs()
-            writeAtomically(File(dir, "${buildKey.lowercase(Locale.ROOT)}.keys"), kept.joinToString("") { "${it.first}\t${it.second}\n" })
+            writeAtomically(keyFile(dir, buildKey, region), kept.joinToString("") { "${it.first}\t${it.second}\n" })
         }
     }
 
-    internal fun load(buildKey: String): List<Pair<String, String>>? {
+    private fun keyFile(dir: File, buildKey: String, region: String): File =
+        File(dir, "${buildKey.lowercase(Locale.ROOT)}-${WowClientDownloader.clientRegion(region)}.keys")
+
+    internal fun load(buildKey: String, region: String): List<Pair<String, String>>? {
         val dir = directory ?: return null
-        val file = File(dir, "${buildKey.lowercase(Locale.ROOT)}.keys")
+        if (!WowClientDownloader.isKey(buildKey)) return null
+        val file = keyFile(dir, buildKey, region)
         val entries = runCatching { file.readLines() }.getOrNull()
             ?.mapNotNull { line -> line.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }
             ?.let(::checked) ?: return null
@@ -98,18 +103,21 @@ internal object WowClientIntegrity {
     }
 
     /**
-     * Checks the client files of the build .build.info names. [fetchKeys] supplies the keys of a build the app has none for (null:
+     * Checks the client files of the build and region in .build.info. [fetchKeys] supplies the official regional keys (null:
      * not available now). Call on IO.
      */
-    fun verify(gameRoot: File, fetchKeys: (String) -> List<Pair<String, String>>?): Result {
+    fun verify(gameRoot: File, fetchKeys: (String, String) -> List<Pair<String, String>>?): Result {
         val dir = directory ?: return Result.Skipped("no private storage")
-        val buildKey = runCatching { WowClientDownloader.activeBuild(File(gameRoot, ".build.info"))["Build Key"] }.getOrNull()
-            ?.trim()?.lowercase(Locale.ROOT)?.takeIf { WowClientDownloader.isKey(it) }
+        val build = runCatching { WowClientDownloader.activeBuild(File(gameRoot, ".build.info")) }.getOrNull()
+            ?: return Result.Skipped("no build information")
+        val buildKey = build["Build Key"]?.trim()?.lowercase(Locale.ROOT)?.takeIf { WowClientDownloader.isKey(it) }
             ?: return Result.Skipped("no build key")
-        val keys = load(buildKey) ?: runCatching { fetchKeys(buildKey) }.getOrNull()?.let { fetched ->
-            remember(buildKey, fetched)
-            checked(fetched).takeIf { list -> list.any { it.first.equals(PROGRAM, ignoreCase = true) } }
-        } ?: return Result.Skipped("no content keys for $buildKey")
+        val region = WowClientDownloader.clientRegion(build["Branch"])
+        val keys = load(buildKey, region) ?: runCatching { fetchKeys(buildKey, region) }.getOrNull()?.let { fetched ->
+            remember(buildKey, region, fetched)
+            checked(fetched).takeIf { list -> list.any { it.first == PROGRAM } }
+        } ?: return if (File(dir, "$buildKey.keys").isFile) Result.RegionalManifestUnavailable(region)
+            else Result.Skipped("no content keys for $buildKey")
 
         val clientDir = File(gameRoot, WowClientDownloader.FLAVOR_DIR)
         val verifiedFile = File(dir, VERIFIED_FILE)

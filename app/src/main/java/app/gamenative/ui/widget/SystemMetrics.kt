@@ -137,7 +137,7 @@ object SystemMetricsSources {
             }
         }
 
-        val paths = (fixedGpuTempPaths + zonePaths).distinct()
+        val paths = (fixedGpuTempPaths.filter { File(it).canRead() } + zonePaths).distinct()
         gpuTempPathsCache = paths
         return paths
     }
@@ -180,9 +180,9 @@ object SystemMetricsSources {
     }
 
     fun readTemperatureC(paths: List<String>): Int? {
-        for (path in paths.distinct()) {
+        for (path in paths) {
             val raw = readFirstLine(path)?.trim()?.toIntOrNull() ?: continue
-            val celsius = if (raw > 1000) (raw + 500) / 1000 else raw
+            val celsius = if (raw >= 1000) ((raw.toLong() + 500) / 1000).toInt() else raw
             if (celsius in 1..150) {
                 return celsius
             }
@@ -232,13 +232,12 @@ object SystemMetricsSources {
         }
     }
 
+    private val percentNumber = Regex("""[+-]?\d+(?:\.\d+)?""")
+
     fun readPercentFromLine(path: String): Int? {
         val raw = readFirstLine(path)?.trim() ?: return null
-        val token = raw.split(Regex("\\s+"))
-            .map { it.replace(Regex("[^0-9]"), "") }
-            .firstOrNull { it.isNotEmpty() }
-            ?: return null
-        return token.toIntOrNull()?.coerceIn(0, 100)
+        val value = percentNumber.find(raw)?.value?.toDoubleOrNull() ?: return null
+        return if (value in 0.0..100.0) kotlin.math.floor(value + 0.5).toInt() else null
     }
 
     fun readLongFromLine(path: String): Long? {
@@ -256,11 +255,27 @@ object SystemMetricsSources {
             val pid = entry.name.toIntOrNull() ?: continue
             val line = readFirstLine("/proc/$pid/stat") ?: continue
             // "pid (comm) state ..." where comm may hold spaces or parentheses: parse after the last ')'.
-            val rest = line.substring(line.lastIndexOf(')') + 1).trim().split(' ')
-            val used = (rest.getOrNull(11)?.toLongOrNull() ?: continue) + (rest.getOrNull(12)?.toLongOrNull() ?: continue)
-            ticks[pid] = used
+            ticks[pid] = processCpuTicks(line) ?: continue
         }
         return ticks.takeIf { it.isNotEmpty() }
+    }
+
+    internal fun deltaTicks(before: Map<Int, Long>, after: Map<Int, Long>): Long =
+        after.entries.sumOf { (pid, ticks) -> (ticks - (before[pid] ?: 0L)).coerceAtLeast(0L) }
+
+    internal fun processCpuTicks(line: String): Long? {
+        var i = line.lastIndexOf(')')
+        if (i < 0) return null
+        i++
+        var sum = 0L
+        for (field in 3..15) {
+            while (i < line.length && line[i] == ' ') i++
+            val start = i
+            while (i < line.length && line[i] != ' ') i++
+            if (start == i) return null
+            if (field >= 14) sum += line.substring(start, i).toLongOrNull() ?: return null
+        }
+        return sum
     }
 }
 
@@ -297,15 +312,11 @@ class CpuUsageSampler(
         lastProcessTicks = current
         lastProcessTimeMs = now
         if (previous == null || now <= previousTime) return null
-        var usedTicks = 0L
-        for ((pid, ticks) in current) {
-            // A process that appeared since the last sample started inside the interval: all its ticks count.
-            usedTicks += (ticks - (previous[pid] ?: 0L)).coerceAtLeast(0L)
-        }
+        val usedTicks = SystemMetricsSources.deltaTicks(previous, current)
         return ((usedTicks * 10L * 100L) / ((now - previousTime) * cores)).toInt().coerceIn(0, 100)
     }
 
-    fun sample(): CpuUsageReading? {
+    @JvmOverloads fun sample(includeFrequency: Boolean = true): CpuUsageReading? {
         val parts = if (procStatMisses >= PROC_STAT_MAX_MISSES) null else readLine("/proc/stat")
             .also { if (it == null) procStatMisses++ else procStatMisses = 0 }
             ?.trim()
@@ -316,7 +327,7 @@ class CpuUsageSampler(
             if (values.size >= 4) {
                 val idle = values.getOrElse(3) { 0L }
                 val iowait = values.getOrElse(4) { 0L }
-                val total = values.sum()
+                val total = values.take(8).sum() // guest and guest_nice are already included in user and nice
                 val idleTotal = idle + iowait
 
                 val previousTotal = lastTotal
@@ -339,6 +350,7 @@ class CpuUsageSampler(
 
         readFromProcesses()?.let { return CpuUsageReading(it, CpuUsageSource.PROCESS_TIME) }
 
+        if (!includeFrequency) return null
         val fallback = readFromFrequency() ?: return null
         return CpuUsageReading(fallback, CpuUsageSource.CPU_FREQUENCY)
     }

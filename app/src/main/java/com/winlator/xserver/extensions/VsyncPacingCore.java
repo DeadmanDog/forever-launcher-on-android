@@ -40,6 +40,7 @@ final class VsyncPacingCore<T> {
     /** The vsync source stopped, so the gap to the next callback can contain unobserved refreshes. */
     private boolean afterIdle;
     private int limit;
+    private int pendingCount;
 
     int limit() { return limit; }
     int windowCount() { return windows.size(); }
@@ -69,20 +70,22 @@ final class VsyncPacingCore<T> {
             state.budget = Math.min(state.budget, Math.max(0.0, 1.0 - perVsync));
         List<T> now = Collections.emptyList();
         if (eagerRelease && !state.pending.isEmpty()) {
+            pendingCount -= state.pending.size();
             now = new ArrayList<>(state.pending);
             state.pending.clear();
         }
         state.pending.add(value);
+        pendingCount++;
         return now;
     }
 
     boolean hasPending() {
-        for (WindowState<T> state : windows.values()) if (!state.pending.isEmpty()) return true;
-        return false;
+        return pendingCount != 0;
     }
 
     /** One display refresh; frameTimeNs is the vsync timestamp. Returns the buffers released on it. */
     List<T> onVsync(long frameTimeNs) {
+        if (lastFrameNs != 0 && frameTimeNs <= lastFrameNs) return Collections.emptyList();
         int elapsed = 1;
         if (lastFrameNs != 0 && frameTimeNs > lastFrameNs) {
             long delta = frameTimeNs - lastFrameNs;
@@ -100,7 +103,9 @@ final class VsyncPacingCore<T> {
         if (limit <= 0) return releaseAll();
         // Most refreshes release nothing: the list is made only when something goes (2026-11-12 review: no list per vsync).
         List<T> released = null;
-        double perVsync = perVsync();
+        // The default period is only an estimate. A high FPS limit must not return a burst
+        // before the first measured refresh, especially when returning to a 120/144 Hz panel.
+        double perVsync = deltaCount == 0 ? Math.min(1.0, perVsync()) : perVsync();
         // At or above the refresh rate, cap the number of releases per refresh. An exact
         // refresh divisor (such as 60 FPS on 120 Hz) must also drop surplus credit after a late
         // callback, or it can release again on the very next refresh. Other fractional rates
@@ -119,6 +124,7 @@ final class VsyncPacingCore<T> {
             while (state.budget >= 1.0 - 1e-6 && !state.pending.isEmpty()) {
                 if (released == null) released = new ArrayList<>(2);
                 released.add(state.pending.poll());
+                pendingCount--;
                 state.budget -= 1.0;
             }
             if (state.budget < 0) state.budget = 0;
@@ -151,10 +157,11 @@ final class VsyncPacingCore<T> {
             state.pending.clear();
             state.budget = 1.0;
         }
+        pendingCount = 0;
         return all;
     }
 
-    void clear() { windows.clear(); }
+    void clear() { windows.clear(); pendingCount = 0; }
 
     private boolean isIdleGap(long delta) {
         if (!afterIdle || delta < periodNs + periodNs / 2) return false;
@@ -173,8 +180,11 @@ final class VsyncPacingCore<T> {
      */
     private void learnPeriod(long delta) {
         if (delta < MIN_PERIOD_NS) return;
+        // Replacing an identical element leaves the median and its normalization unchanged.
+        boolean unchanged = deltaCount == PERIOD_SAMPLES && deltas[deltaIndex] == delta;
         deltas[deltaIndex] = delta;
         deltaIndex = (deltaIndex + 1) % PERIOD_SAMPLES;
+        if (unchanged) return;
         if (deltaCount < PERIOD_SAMPLES) deltaCount++;
         // Each delta is first taken as whole refreshes of the smallest one (a missed callback spans two or three), then the median.
         long min = Long.MAX_VALUE;

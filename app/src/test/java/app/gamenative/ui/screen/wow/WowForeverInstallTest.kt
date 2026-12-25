@@ -25,18 +25,23 @@ class WowForeverInstallTest {
     private fun md5(b: ByteArray) = MessageDigest.getInstance("MD5").digest(b).joinToString("") { "%02x".format(it.toInt() and 255) }
     private fun unhex(s: String) = s.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
     private fun blte(b: ByteArray) = byteArrayOf(66, 76, 84, 69, 0, 0, 0, 0, 78) + b
-    private fun install(files: Map<String, ByteArray>): ByteArray = ByteArrayOutputStream().also { stream ->
+    private fun install(files: List<Pair<String, ByteArray>>, regional: Boolean): ByteArray = ByteArrayOutputStream().also { stream ->
         DataOutputStream(stream).use { d ->
-            d.write(byteArrayOf(73, 78, 1, 16)); d.writeShort(2); d.writeInt(files.size)
+            d.write(byteArrayOf(73, 78, 1, 16)); d.writeShort(if (regional) 4 else 2); d.writeInt(files.size)
             for (tag in listOf("Windows", "arm64")) {
                 d.writeBytes(tag); d.writeByte(0); d.writeShort(0)
                 repeat((files.size + 7) / 8) { d.writeByte(0xff) }
             }
+            if (regional) {
+                for ((tag, mask) in listOf("EU" to 0x80, "CN" to 0x40)) {
+                    d.writeBytes(tag); d.writeByte(0); d.writeShort(0); d.writeByte(mask)
+                }
+            }
             files.forEach { (name, bytes) -> d.writeBytes(name); d.writeByte(0); d.write(unhex(md5(bytes))); d.writeInt(bytes.size) }
         }
     }.toByteArray()
-    private fun encoding(files: Map<String, ByteArray>): ByteArray {
-        val unique = files.values.associateBy { md5(it) }.toSortedMap()
+    private fun encoding(files: List<Pair<String, ByteArray>>): ByteArray {
+        val unique = files.map { it.second }.associateBy { md5(it) }.toSortedMap()
         val decoded = ByteArray(22 + 32 + 1024)
         val b = ByteBuffer.wrap(decoded).order(ByteOrder.BIG_ENDIAN)
         decoded[0] = 69; decoded[1] = 78; decoded[2] = 1; decoded[3] = 16; decoded[4] = 16
@@ -54,14 +59,19 @@ class WowForeverInstallTest {
 
     private class FakeCdn(val server: MockWebServer, val build: String, val cdn: String, val archiveKey: String, val client: ByteArray)
 
-    private fun fakeCdn(client: ByteArray = "full release ARM64 client".toByteArray()): FakeCdn {
-        val files = linkedMapOf("Wow-ARM64.exe" to client)
-        val installKey = "c".repeat(32); val encodingKey = "d".repeat(32); val archiveKey = "e".repeat(32)
-        val buildBytes = "install = $installKey $installKey\nencoding = $encodingKey $encodingKey\n".toByteArray()
+    private fun fakeCdn(client: ByteArray = "full release ARM64 client".toByteArray(), regional: Boolean = false): FakeCdn {
+        val files = buildList {
+            add("Wow-ARM64.exe" to client)
+            if (regional) add("Wow-ARM64.exe" to "CN ARM64 client".toByteArray())
+        }
+        val manifest = install(files, regional)
+        val installBlob = blte(manifest)
+        val installKey = md5(installBlob); val encodingKey = "d".repeat(32); val archiveKey = "e".repeat(32)
+        val buildBytes = "install = ${md5(manifest)} $installKey\nencoding = $encodingKey $encodingKey\n".toByteArray()
         val cdnBytes = "archives = $archiveKey\n".toByteArray()
         val build = md5(buildBytes); val cdn = md5(cdnBytes)
-        val payloads = mapOf(build to buildBytes, cdn to cdnBytes, installKey to blte(install(files)), encodingKey to encoding(files),
-            md5(blte(client)) to blte(client), "$archiveKey.index" to ByteArray(4096))
+        val payloads = mapOf(build to buildBytes, cdn to cdnBytes, installKey to installBlob, encodingKey to encoding(files),
+            "$archiveKey.index" to ByteArray(4096)) + files.associate { (_, bytes) -> md5(blte(bytes)) to blte(bytes) }
         val server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -70,7 +80,9 @@ class WowForeverInstallTest {
                 if (request.method == "HEAD") return MockResponse().setResponseCode(200).setHeader("Content-Length", data.size)
                 val range = request.getHeader("Range")?.removePrefix("bytes=")?.split('-')
                 val body = if (range == null) data else data.copyOfRange(range[0].toInt(), range[1].toInt() + 1)
-                return MockResponse().setResponseCode(if (range == null) 200 else 206).setBody(Buffer().write(body))
+                return MockResponse().setResponseCode(if (range == null) 200 else 206).setBody(Buffer().write(body)).apply {
+                    if (range != null) setHeader("Content-Range", "bytes ${range[0]}-${range[1]}/${data.size}")
+                }
             }
         }
         server.start()
@@ -168,6 +180,39 @@ class WowForeverInstallTest {
             val ranged = (0 until f.server.requestCount).map { f.server.takeRequest() }.count { it.getHeader("Range") != null }
             assertTrue("ranged requests: $ranged", ranged >= 3)
             assertTrue(statuses.any { it.startsWith("Downloading Wow-ARM64.exe (1/1): 9.0 / 9.0 MB") })
+        } finally { f.server.shutdown() }
+    }
+
+    @Test fun repairDownloadsTheInstalledBuildAndDoesNotRewriteBuildInfoOrOtherFiles() {
+        val f = fakeCdn(regional = true)
+        try {
+            val root = temp.newFolder()
+            val info = File(root, ".build.info")
+            WowClientDownloader.upsertBuildInfo(info, target(f), region = "eu")
+            val before = info.readText()
+            val exe = File(root, "_forever_/Wow-ARM64.exe").apply { parentFile.mkdirs(); writeText("different build") }
+            val config = File(root, "_forever_/Config.wtf").apply { writeText("saved settings") }
+            val data = File(root, "Data/data/data.000").apply { parentFile.mkdirs(); writeText("existing game data") }
+            WowClientDownloader.repairInstalledClient(root, setOf("Wow-ARM64.exe"), cdnForRegion = { region ->
+                assertEquals("eu", region)
+                WowClientDownloader.Cdn(listOf("127.0.0.1:${f.server.port}"), "tpr/wow")
+            }) {}
+            assertArrayEquals(f.client, exe.readBytes())
+            assertEquals(before, info.readText())
+            assertEquals("saved settings", config.readText())
+            assertEquals("existing game data", data.readText())
+        } finally { f.server.shutdown() }
+    }
+
+    @Test fun aRegionalManifestInstallsOnlyTheRequestedVariantOfTheSameExecutableName() {
+        val f = fakeCdn(regional = true)
+        try {
+            val eu = temp.newFolder()
+            WowClientDownloader.updateGame(eu, target(f), {}, region = "eu")
+            assertArrayEquals(f.client, File(eu, "_forever_/Wow-ARM64.exe").readBytes())
+            val cn = temp.newFolder()
+            WowClientDownloader.updateGame(cn, target(f), {}, region = "cn")
+            assertEquals("CN ARM64 client", File(cn, "_forever_/Wow-ARM64.exe").readText())
         } finally { f.server.shutdown() }
     }
 

@@ -74,16 +74,19 @@ internal class DiagnosticSampler(val directory: File, detailed: Boolean, private
      * is. own_cpu_pct = CPU time of the app and the game processes (100 = one core busy), phone_cpu_pct = the whole phone from
      * /proc/stat (N/A where denied); the min clocks show a floor set from outside; battery and thermal state from the system.
      */
-    private var ownTicksBefore = -1L
+    private var ownTicksBefore: Map<Int, Long>? = null
     private var phoneBefore: LongArray? = null
     private var loadAtNs = 0L
     private val clockTicks = runCatching { android.system.Os.sysconf(android.system.OsConstants._SC_CLK_TCK) }.getOrDefault(100L).coerceAtLeast(1L)
     private fun loadColumns(): String {
         val now = System.nanoTime()
-        val own = app.gamenative.ui.widget.GameGpuMemory.ownPids().sumOf { pid -> processTicks(File("/proc/$pid/stat")) }
+        val own = app.gamenative.ui.widget.SystemMetricsSources.readProcessCpuTicks()
         val phone = phoneTicks(File("/proc/stat"))
         val elapsedNs = now - loadAtNs
-        val ownPct = if (ownTicksBefore >= 0 && elapsedNs > 0) ((own - ownTicksBefore) * 1_000_000_000L * 100 / clockTicks / elapsedNs).toString() else "N/A"
+        val previous = ownTicksBefore
+        val ownPct = if (own != null && previous != null && elapsedNs > 0)
+            (app.gamenative.ui.widget.SystemMetricsSources.deltaTicks(previous, own) * 100.0e9 / clockTicks / elapsedNs).toLong().toString()
+        else "N/A"
         val before = phoneBefore
         val phonePct = if (before != null && phone != null) busyPercent(before, phone)?.toString() ?: "N/A" else "N/A"
         ownTicksBefore = own
@@ -118,7 +121,7 @@ internal class DiagnosticSampler(val directory: File, detailed: Boolean, private
         val now = counters.read() ?: return "N/A,N/A,N/A,N/A"
         val before = counterBefore
         counterBefore = now
-        if (before == null) return "N/A,N/A,N/A,N/A"
+        if (before == null) return "${now.directMhz ?: "N/A"},N/A,N/A,N/A"
         val elapsed = now.timeNs - before.timeNs
         fun rate(a: Long, b: Long) = counters.mhz(a, b, elapsed)?.toString() ?: "N/A"
         return (counters.gpuMHz(before, now)?.toString() ?: "N/A") + "," + rate(before.cp0, now.cp0) + "," + rate(before.cp1, now.cp1) + "," +
@@ -176,8 +179,8 @@ internal class DiagnosticSampler(val directory: File, detailed: Boolean, private
     internal companion object {
         /** utime + stime of one /proc/<pid>/stat line (fields 14 and 15, counted after the ')' of the command name). */
         fun processTicks(file: File): Long = runCatching {
-            val fields = file.readText().substringAfterLast(')').trim().split(' ')
-            fields[11].toLong() + fields[12].toLong()
+            app.gamenative.ui.widget.SystemMetricsSources.readFirstLine(file.path)
+                ?.let(app.gamenative.ui.widget.SystemMetricsSources::processCpuTicks) ?: 0L
         }.getOrDefault(0L)
 
         /** All-CPU tick counters from /proc/stat ("cpu  user nice system idle iowait irq softirq steal"), or null when denied. */
@@ -187,13 +190,15 @@ internal class DiagnosticSampler(val directory: File, detailed: Boolean, private
 
         /** Busy share between two /proc/stat samples, in percent of all cores. */
         fun busyPercent(before: LongArray, after: LongArray): Int? {
+            if (before.size < 4 || before.size != after.size) return null
+            if (after.indices.any { after[it] < before[it] }) return null
             val total = after.sum() - before.sum()
             if (total <= 0) return null
             val idle = (after[3] + after.getOrElse(4) { 0 }) - (before[3] + before.getOrElse(4) { 0 })
             return ((total - idle) * 100 / total).toInt()
         }
     }
-    private fun read(path:String)=try { File(path).readText().trim().take(128) } catch (_:Exception) { "N/A" }
+    private fun read(path: String) = app.gamenative.ui.widget.SystemMetricsSources.readFirstLine(path)?.trim()?.take(128) ?: "N/A"
     @Synchronized private fun line(value:String) { val b=(value+"\n").toByteArray();writer.append(b,b.size) }
     @Synchronized private fun frameLine(value:String) { val b=(value+"\n").toByteArray();frameWriter.append(b,b.size) }
     private fun writeFrameLog() {

@@ -66,11 +66,7 @@ internal object WowGameData {
         val marker = File(dir, "RepairMarker.psv")
         if (!marker.isFile || !File(dir, "shmem").isFile) return false
         val template = context.assets.open("casc/shmem.template").use { it.readBytes() }
-        val storage = WowCasc.Storage.open(dir, template)
-        val repaired = storage.repaired
-        storage.close()
-        if (repaired) marker.delete()
-        return repaired
+        return WowCasc.Storage.repairSegmentHeaders(dir, template) && marker.delete()
     }
 
     fun gb(bytes: Long): String = String.format(java.util.Locale.ROOT, "%.1f", bytes / 1073741824.0)

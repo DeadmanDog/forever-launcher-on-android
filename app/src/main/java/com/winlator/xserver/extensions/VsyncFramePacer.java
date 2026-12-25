@@ -42,7 +42,7 @@ final class VsyncFramePacer<T> implements IdlePacer<T> {
                 if (now >= nextPhaseSampleNs) {
                     nextPhaseSampleNs = now + 250_000_000L;
                     long[] phase = PresentPhase.sample();   // takes the renderer's lock: outside our monitor
-                    PresentPhase.noteSampleCost(System.nanoTime() - now);
+                    if (com.winlator.renderer.FrameTrace.enabled()) PresentPhase.noteSampleCost(System.nanoTime() - now);
                     if (phase != null && phase.length >= 4) {
                         synchronized (monitor) {
                             // A pacer closed meanwhile must not overwrite the phase of the session that replaced it.
@@ -66,7 +66,8 @@ final class VsyncFramePacer<T> implements IdlePacer<T> {
                 }
                 long delayNs = releaseAtNs != 0 ? releaseAtNs - System.nanoTime() : 0;
                 if (delayNs > 500_000L && !released.isEmpty()) {
-                    final List<T> batch = new ArrayList<>(released);
+                    // onVsync returns a fresh, exclusively owned list for a non-empty batch.
+                    final List<T> batch = released;
                     deferred.add(batch);
                     // Choreographer's frame time, System.nanoTime and uptimeMillis share CLOCK_MONOTONIC. The Looper only wakes on
                     // whole milliseconds, and rounding the target up made every release up to 1 ms late (measured mean 0.36 ms,
@@ -78,12 +79,12 @@ final class VsyncFramePacer<T> implements IdlePacer<T> {
                     handler.postAtTime(() -> {
                         waitUntil(target);
                         synchronized (monitor) { if (!deferred.remove(batch)) return; }
-                        PresentPhase.noteRelease(System.nanoTime() - target);
+                        if (com.winlator.renderer.FrameTrace.enabled()) PresentPhase.noteRelease(System.nanoTime() - target);
                         for (T value : batch) release.accept(value);
                     }, atMs);
                     return;
                 }
-                if (releaseAtNs != 0 && !released.isEmpty()) PresentPhase.noteRelease(-delayNs);
+                if (releaseAtNs != 0 && !released.isEmpty() && com.winlator.renderer.FrameTrace.enabled()) PresentPhase.noteRelease(-delayNs);
             }
             for (T value : released) release.accept(value);
         }
@@ -177,6 +178,7 @@ final class VsyncFramePacer<T> implements IdlePacer<T> {
         if (closed) return;
         closed = true;
         core.clear();
+        deferred.clear();
         if (choreographer != null && handler != null) {
             final Choreographer c = choreographer;
             handler.post(() -> c.removeFrameCallback(frame));

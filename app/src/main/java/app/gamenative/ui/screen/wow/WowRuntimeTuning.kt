@@ -106,18 +106,20 @@ internal object WowRuntimeTuning {
     fun readsDxvkFrameRateAlias(container: Container): Boolean = container.dxWrapper.startsWith("dxvk-Vegas-3.")
 
     /** A frame-rate limit the user typed into the saved environment for DXVK/VKD3D. */
-    fun hasUserApiLimiter(saved: EnvVars, alias: Boolean = false): Boolean =
-        saved.has("VKD3D_FRAME_RATE") || saved.has("DXVK_FRAME_RATE") || configFrameRate(saved.get("DXVK_CONFIG"), alias) != null
+    fun hasUserApiLimiter(saved: EnvVars, alias: Boolean = false, dx12: Boolean = false): Boolean =
+        if (dx12) saved.has("VKD3D_FRAME_RATE")
+        else saved.has("DXVK_FRAME_RATE") || configFrameRate(saved.get("DXVK_CONFIG"), alias) != null
 
     /**
      * Frame pacing owner. Default (as up to v0.1.46): the app's X Present limiter, which
      * releases frames on display vsync. "api" (v0.1.47-v0.1.62 behaviour): DXVK/VKD3D
      * timer limiters, which are not vsync-aligned and made motion judder on both APIs.
-     * A limiter typed into the saved environment always selects the API path.
+     * A limiter saved for the selected graphics API selects the API pacing path.
      */
     fun appPacing(context: Context, container: Container): Boolean =
         selected(context, "pacing") != "api" &&
-            !hasUserApiLimiter(EnvVars(container.envVars), readsDxvkFrameRateAlias(container))
+            !hasUserApiLimiter(EnvVars(container.envVars), readsDxvkFrameRateAlias(container),
+                WowVkd3dComponents.api(container) == WowVkd3dComponents.DX12)
 
     /**
      * App pacing releases buffers on the display's vsync (v0.1.114+ default). The free-running 1/limit "timer" of
@@ -301,10 +303,19 @@ internal object WowRuntimeTuning {
      * a much lower draw. So on the Adreno 850 Balanced leaves the clock to the system; Performance and other GPUs are unchanged.
      * A saved TU_KGSL_WAITBOOST wins.
      */
+    /**
+     * A850 Balanced. 1.4.1 (1.4.0 diag): with the system DCVS (TU_KGSL_WAITBOOST=0) gpu_busy sat at 0.80-0.84 and light scenes ran
+     * 45-58 FPS (the KGSL frame-target profile is accepted but never used by this phone's GMU), so Balanced uses the TurnRIP wait
+     * boost again. 1.4.2 (1.4.1 diag): the boost held level ~80 with gpu_busy only 0.55-0.60 and ~8.8 W instead of ~5.5 W, so on
+     * the Adreno 850 its ceiling is [A850_WAITBOOST_MAX] percent of the max clock (between the two measured points).
+     * Performance mode, other GPUs and a saved TU_KGSL_WAITBOOST / TU_KGSL_WAITBOOST_MAX are unchanged.
+     */
+    const val A850_WAITBOOST_MAX = 70
+
     fun applyBalancedSystemDcvs(env: EnvVars, saved: EnvVars, gpuModel: String?) {
-        if (saved.has("TU_KGSL_WAITBOOST")) return
+        if (saved.has("TU_KGSL_WAITBOOST") || saved.has("TU_KGSL_WAITBOOST_MAX")) return
         val model = Regex("""\d{3}""").find(gpuModel.orEmpty())?.value
-        if (model == "850" && env.get("TU_KGSL_PWR_MAX").trim() != "1") env.put("TU_KGSL_WAITBOOST", "0")
+        if (model == "850" && env.get("TU_KGSL_PWR_MAX").trim() != "1") env.put("TU_KGSL_WAITBOOST_MAX", A850_WAITBOOST_MAX.toString())
     }
 
     /**
@@ -552,7 +563,7 @@ internal object WowRuntimeTuning {
         val apiLimit = if (appOwns) 0 else apiLimitIn(env, dx12, alias)
         // 1.2.3: never above the panel rate (a 144 chip on the 60 Hz panel told ADPF and TurnRIP 6.9 ms frames).
         val hz = panelHz(context)
-        val running = driverTarget(if (apiLimit > 0) apiLimit else target(container), hz)
+        val running = driverTarget(live(apiOwned = !appOwns, requested = target(container), apiLimit = apiLimit).inForce, hz)
         applyAdpfTarget(env, EnvVars(container.envVars), running)
         applyDcvsTarget(env, EnvVars(container.envVars), running)
         if (launch) applyMemFile(env, EnvVars(container.envVars), memFile(context))

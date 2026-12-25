@@ -112,7 +112,7 @@ internal object WowCasc {
      * [checkpoint] writes new index versions and the shmem free-space table, so a stop at any time loses at most the data
      * written since the last checkpoint.
      */
-    class Storage private constructor(val dir: File, private val template: ByteArray) {
+    class Storage private constructor(val dir: File, private val template: ByteArray) : java.io.Closeable {
         val buckets = Array(16) { Bucket() }
         private val versions = IntArray(16)
         private var shmem = template.copyOf()
@@ -125,15 +125,37 @@ internal object WowCasc {
         var dirty = false; private set
         /** True when [load] put back missing segment headers (a stop between a new data file and the next checkpoint). */
         var repaired = false; private set
+        private var unresolvedSegmentHeaders = false
 
         companion object {
             private val DEFAULT_CROSS = byteArrayOf(0xe9.toByte(), 0x30, 0xc1.toByte(), 0x49, 0x5d, 0x56, 0xf9.toByte(), 0xc3.toByte(),
                 0x8c.toByte(), 0xad.toByte(), 0xb3.toByte(), 0xf7.toByte(), 0x95.toByte())
 
-            fun open(dir: File, template: ByteArray): Storage = Storage(dir, template).also { it.load() }
+            fun open(dir: File, template: ByteArray): Storage = open(dir, template, prepareAppend = true)
+
+            fun repairSegmentHeaders(dir: File, template: ByteArray): Boolean {
+                val storage = open(dir, template, prepareAppend = false)
+                storage.close()
+                return storage.repaired && !storage.unresolvedSegmentHeaders
+            }
+
+            private fun open(dir: File, template: ByteArray, prepareAppend: Boolean): Storage {
+                val storage = Storage(dir, template)
+                try {
+                    storage.load(prepareAppend)
+                    return storage
+                } catch (error: Exception) {
+                    try {
+                        storage.closeDataFile()
+                    } catch (closing: Exception) {
+                        error.addSuppressed(closing)
+                    }
+                    throw error
+                }
+            }
         }
 
-        private fun load() {
+        private fun load(prepareAppend: Boolean) {
             dir.mkdirs()
             val shm = File(dir, "shmem")
             if (shm.isFile) shmem = shm.readBytes()
@@ -161,7 +183,7 @@ internal object WowCasc {
             ensureSegmentHeaders()
             file = lengths.keys.maxOrNull() ?: -1
             pos = if (file >= 0) lengths.getValue(file) else 0L
-            if (file < 0 || pos >= GIB - HEADER) newFile()
+            if (prepareAppend && (file < 0 || pos >= GIB - HEADER)) newFile()
         }
 
         private fun be40(d: ByteArray, o: Int): Long {
@@ -172,14 +194,23 @@ internal object WowCasc {
 
         private fun idxName(b: Int, v: Int) = String.format("%02x%08x.idx", b, v)
 
+        private fun addExisting(bucket: Int, key: ByteArray, offset: Int, location: Long, size: Int) {
+            val archive = (location ushr 30).toInt()
+            val position = location and 0x3FFFFFFF
+            val length = lengths[archive] ?: return
+            // A stopped write can leave an index record for bytes that never reached disk.
+            if (size > 0 && position + size <= length) buckets[bucket].add(key, offset, location, size)
+        }
+
         private fun readIndex(b: Int, f: File) {
-            if (!f.isFile) return
+            if (!f.isFile) throw java.io.IOException("Committed WoW data index is missing: ${f.name}")
             val d = f.readBytes()
             val bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN)
             val es = bb.getInt(0x20)
             var i = 0x28
             while (i + 18 <= 0x28 + es) {
-                buckets[b].add(d, i, be40(d, i + 9), bb.getInt(i + 14)); i += 18
+                addExisting(b, d, i, be40(d, i + 9), bb.getInt(i + 14))
+                i += 18
             }
             // Update journal: 512-byte pages from the next 4 KiB boundary, 21 records of 24 bytes each.
             class Alloc(val key: ByteArray, val loc: Long, val size: Int) { var written = 0L }
@@ -194,14 +225,14 @@ internal object WowCasc {
                     val id = key.joinToString("") { "%02x".format(it) }
                     val loc = be40(d, o + 13); val size = bb.getInt(o + 18)
                     when (d[o + 22].toInt()) {
-                        1 -> buckets[b].add(key, 0, loc, size)
+                        1 -> addExisting(b, key, 0, loc, size)
                         2 -> allocs[id] = Alloc(key, loc, size)
                         6 -> allocs[id]?.let { a -> if (loc >= a.loc && loc < a.loc + a.size) a.written += size }
                     }
                 }
                 page += 0x200
             }
-            for (a in allocs.values) if (a.written >= a.size) buckets[b].add(a.key, 0, a.loc, a.size)
+            for (a in allocs.values) if (a.written >= a.size) addExisting(b, a.key, 0, a.loc, a.size)
         }
 
         private fun crossKey(n: Int, i: Int): ByteArray {
@@ -232,7 +263,12 @@ internal object WowCasc {
                     header(crossKey(n, i), HEADER, 1, n, i * HEADER.toLong()).contentEquals(have.copyOfRange(i * HEADER, (i + 1) * HEADER))
                 }
                 if (!headersOk) {
-                    if (n in used) continue // indexed data inside: not ours to rewrite
+                    // A missing index can make a real data file look unused. Only repair an
+                    // unindexed stub small enough to contain the segment headers and no payload.
+                    if (n in used || lengths.getValue(n) > have.size) {
+                        unresolvedSegmentHeaders = true
+                        continue
+                    }
                     RandomAccessFile(f, "rw").use { r ->
                         for (i in 0 until 16) { r.seek(i * HEADER.toLong()); r.write(header(crossKey(n, i), HEADER, 1, n, i * HEADER.toLong())) }
                     }
@@ -249,11 +285,15 @@ internal object WowCasc {
         }
 
         private fun newFile() {
-            raf?.let { it.fd.sync(); it.close() }
+            try {
+                raf?.fd?.sync()
+            } finally {
+                closeDataFile()
+            }
             file += 1; pos = 0
             val r = RandomAccessFile(File(dir, String.format("data.%03d", file)), "rw")
-            r.setLength(0)
             raf = r
+            r.setLength(0)
             for (i in 0 until 16) {
                 val key = crossKey(file, i)
                 r.write(header(key, HEADER, 1, file, pos))
@@ -285,19 +325,30 @@ internal object WowCasc {
         fun checkpoint() {
             if (!dirty) return
             raf?.fd?.sync()
-            for (b in 0 until 16) {
-                val v = versions[b] + 1
-                writeIndex(b, v)
-                File(dir, idxName(b, v - 3)).takeIf { v - 3 > 0 }?.delete()
-                versions[b] = v
-            }
-            writeShmem()
+            val nextVersions = IntArray(versions.size) { versions[it] + 1 }
+            for (b in nextVersions.indices) writeIndex(b, nextVersions[b])
+            // The old index set belongs to the last published shmem until its replacement succeeds.
+            writeShmem(nextVersions)
+            nextVersions.copyInto(versions)
             dirty = false
+            for (b in versions.indices) {
+                val obsolete = versions[b] - 3
+                if (obsolete > 0) File(dir, idxName(b, obsolete)).delete()
+            }
         }
 
-        fun close() {
-            checkpoint()
-            raf?.close(); raf = null
+        override fun close() {
+            try {
+                checkpoint()
+            } finally {
+                closeDataFile()
+            }
+        }
+
+        private fun closeDataFile() {
+            val current = raf
+            raf = null
+            current?.close()
         }
 
         private fun writeIndex(b: Int, v: Int) {
@@ -327,10 +378,10 @@ internal object WowCasc {
             check(tmp.renameTo(File(dir, idxName(b, v)))) { "Cannot write index ${idxName(b, v)}" }
         }
 
-        private fun writeShmem() {
+        private fun writeShmem(nextVersions: IntArray) {
             val sh = shmem.copyOf(maxOf(shmem.size, template.size))
             val bb = ByteBuffer.wrap(sh).order(ByteOrder.LITTLE_ENDIAN)
-            for (b in 0 until 16) bb.putInt(0x110 + 4 * b, versions[b])
+            for (b in nextVersions.indices) bb.putInt(0x110 + 4 * b, nextVersions[b])
             bb.putInt(0x150, maxOf(bb.getInt(0x150), file))
             val blk = bb.getInt(0x10C)
             val free = ArrayList<Pair<Long, Long>>()

@@ -1,5 +1,9 @@
 # Sources of the bundled runtime components
 
+## Bundled versions in 1.4.7
+
+Proton 11 ARM64EC r35, VKD3D-Proton ARM64 r15, DXVK Vegas 3.1.1 r67, TurnRIP A840 1.1.50 and TurnRIP A850 test14. Exact package names and hashes are pinned in [tools/components.sha256](tools/components.sha256). The A850 package includes its compatibility and test14 source patches. The earlier component descriptions below record the project's upstream bases and include historical versions.
+
 The app itself is fully in this repository (GPL-3.0). The runtime packages it bundles are large binaries, so they are not in git:
 `tools/fetch_components.sh <folder>` copies them from a folder and checks them against `tools/components.sha256`.
 

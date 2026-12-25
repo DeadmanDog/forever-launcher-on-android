@@ -14,7 +14,7 @@ internal object GameGpuMemory {
 
     fun ownPids(): List<Int> = procRoot.listFiles { file -> file.name.all(Char::isDigit) }.orEmpty().mapNotNull { it.name.toIntOrNull() }
 
-    private fun readBytes(file: File): Long? = runCatching { file.readText().trim().toLongOrNull() }.getOrNull()?.takeIf { it >= 0 }
+    private fun readBytes(file: File): Long? = SystemMetricsSources.readLongFromLine(file.path)?.takeIf { it >= 0 }
 
     /** One pid's KGSL memory, or null when its directory is unreadable. */
     fun kgslBytes(pid: Int): Long? {
@@ -69,9 +69,13 @@ internal object GameGpuMemory {
         val now = wallClock()
         var any = false
         var sum = 0L
-        dir.listFiles { f -> f.name.startsWith(base.name + ".") && f.name.substringAfterLast('.').all(Char::isDigit) }.orEmpty().forEach { f ->
-            if (now - f.lastModified() > 5_000L) return@forEach
-            val bytes = runCatching { f.readText().trim().toLongOrNull() }.getOrNull() ?: return@forEach
+        val prefix = base.name + "."
+        dir.listFiles { f ->
+            val name = f.name
+            name.startsWith(prefix) && name.length > prefix.length && (prefix.length until name.length).all { name[it] in '0'..'9' }
+        }.orEmpty().forEach { f ->
+            if (now - f.lastModified() !in 0L..5_000L) return@forEach
+            val bytes = SystemMetricsSources.readLongFromLine(f.path) ?: return@forEach
             if (bytes < 0) return@forEach
             any = true
             sum += bytes

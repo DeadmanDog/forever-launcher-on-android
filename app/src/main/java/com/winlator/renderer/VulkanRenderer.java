@@ -756,7 +756,8 @@ public class VulkanRenderer implements WindowManager.OnWindowModificationListene
         if (disposed) return false;
         // Only the tracked application window (or a window inside it: the Vulkan surface is a child) counts for the HUD; see HudWindowFilter.
         // Scanout frames count as well: the HUD stays on screen over scanout and must not read 0 FPS there.
-        if (hudRef != null) {
+        final FrameRating frameCounter = hudRef;
+        if (frameCounter != null) {
             final int tracked = hudWindowId;
             boolean inside = false;
             if (tracked != -1) {
@@ -765,7 +766,8 @@ public class VulkanRenderer implements WindowManager.OnWindowModificationListene
                     if (w.id == tracked) { inside = true; break; }
                 }
             }
-            if (hudFilter.shouldCount(tracked != -1, inside, android.os.SystemClock.elapsedRealtimeNanos())) hudRef.update();
+            long nowNs = android.os.SystemClock.elapsedRealtimeNanos();
+            if (hudFilter.shouldCount(tracked != -1, inside, nowNs)) frameCounter.updateNanos(nowNs);
         }
         if (nativeHandle == 0 || pixmap == null) return false;
         Drawable targetDrawable = window.getContent();
@@ -807,7 +809,7 @@ public class VulkanRenderer implements WindowManager.OnWindowModificationListene
                                 long replaced = scanoutIdle.replace(idleToken);
                                 if (replaced != 0) idleHolds.release(replaced);
                             }
-                            ScanoutStats.scanoutFrame();
+                            if (FrameTrace.enabled()) ScanoutStats.scanoutFrame();
                             // The first direct buffer changes what the compositor draws.
                             if (!wasDelivered && nativeIsGameFrameDelivered(nativeHandle)) queueSceneUpdate();
                             if (idleToken != 0) return true;
@@ -830,7 +832,7 @@ public class VulkanRenderer implements WindowManager.OnWindowModificationListene
                                 && pixmap.width == xServer.screenInfo.width && pixmap.height == xServer.screenInfo.height;
                             if (scanoutFrameGuard.compositorFrame(targetDrawable, nativeMode, targetDrawable == scanoutCandidate, fullFrame))
                                 queueSceneUpdate();
-                            if (pixmap.width == xServer.screenInfo.width && pixmap.height == xServer.screenInfo.height)
+                            if (FrameTrace.enabled() && pixmap.width == xServer.screenInfo.width && pixmap.height == xServer.screenInfo.height)
                                 ScanoutStats.compositorFrame();
                             return idleToken != 0;
                         }
@@ -881,14 +883,13 @@ public class VulkanRenderer implements WindowManager.OnWindowModificationListene
                     if (ahbPtr != 0) {
                         boolean scanoutNow = nativeMode && nativeIsScanoutActive(handle);
                         if (nativeMode && drawable.isDirectScanout() && scanoutNow) {
-                            boolean wasDelivered = nativeIsGameFrameDelivered(handle);
+                            boolean wasDelivered = xRenderingPausedForScanout || nativeIsGameFrameDelivered(handle);
                             boolean cpuMapped = g.getVirtualData() != null;
                             int fenceFd = g.unlock();
                             nativeScanoutSetBuffer(handle, ahbPtr,
                                 rx, ry, drawable.width, drawable.height, fenceFd, 0L);
                             if (cpuMapped) g.lock();
-                            boolean delivered = nativeIsGameFrameDelivered(handle);
-                            if (!xRenderingPausedForScanout && !wasDelivered && delivered) {
+                            if (!xRenderingPausedForScanout && !wasDelivered && nativeIsGameFrameDelivered(handle)) {
                                 xServer.setRenderingEnabled(false);
                                 xRenderingPausedForScanout = true;
                             }
@@ -1014,7 +1015,8 @@ public class VulkanRenderer implements WindowManager.OnWindowModificationListene
             tearDownScanout();
         }
         xServerView.queueEvent(this::updateScene);
-
+        Runnable mapping = outputMappingListener;
+        if (mapping != null) xServerView.post(mapping);
     }
 
     // Stands up the SurfaceControl layers and hands them to native for the
@@ -1125,7 +1127,7 @@ public class VulkanRenderer implements WindowManager.OnWindowModificationListene
         int mode = fullscreen ? InputTransform.STRETCH
             : outputScalingMode == SCALE_STRETCH ? InputTransform.STRETCH
             : outputScalingMode == SCALE_FILL ? InputTransform.FILL : InputTransform.FIT;
-        return InputTransform.inverse(mode, outerW, outerH, innerW, innerH);
+        return InputTransform.inverse(mode, outerW, outerH, innerW, innerH, nativeMode && !effectsRequireCompositor);
     }
 
     private volatile Runnable outputMappingListener = null;
@@ -1203,7 +1205,7 @@ public class VulkanRenderer implements WindowManager.OnWindowModificationListene
         synchronized (lock) { if (nativeHandle != 0) nativeSetFifoDrain(nativeHandle, mode); }
     }
 
-    private FrameRating hudRef = null;
+    private volatile FrameRating hudRef = null;
     /** The application window the HUD follows (XServerScreen keeps it current); -1 = none yet. */
     private volatile int hudWindowId = -1;
     private final HudWindowFilter hudFilter = new HudWindowFilter();

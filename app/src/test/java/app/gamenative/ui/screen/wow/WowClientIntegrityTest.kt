@@ -38,15 +38,47 @@ class WowClientIntegrityTest {
     private fun write(path: String, text: String) = File(root, "_forever_/$path").apply { parentFile.mkdirs(); writeText(text) }
     private fun md5(text: String) = MessageDigest.getInstance("MD5").digest(text.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
     private fun manifest() = listOf("Wow-ARM64.exe" to md5("program"), "game.dll" to md5("library"), "Utils/voice.dll" to md5("voice"))
-    private val noFetch: (String) -> List<Pair<String, String>>? = { null }
+    private val noFetch: (String, String) -> List<Pair<String, String>>? = { _, _ -> null }
+
+    @Test fun aLegacyCacheWithTwoRegionalProgramsIsReplacedBeforeCheckingTheExistingEuFile() {
+        val legacy = File(keysDir, "$buildKey.keys")
+        legacy.writeText("Wow-ARM64.exe\t${md5("program")}\nWow-ARM64.exe\t${md5("CN program")}\n")
+        var refreshes = 0
+        val verify = { WowClientIntegrity.verify(root) { key, region ->
+            assertEquals(buildKey, key)
+            assertEquals("eu", region)
+            refreshes++
+            manifest()
+        } }
+        assertEquals(WowClientIntegrity.Result.Ok, verify())
+        assertEquals(WowClientIntegrity.Result.Ok, verify())
+        assertEquals(1, refreshes)
+        assertEquals("program", File(root, "_forever_/Wow-ARM64.exe").readText())
+    }
+
+    @Test fun cacheIsScopedToTheActiveRegionEvenWhenTheBuildKeyStaysTheSame() {
+        WowClientIntegrity.remember(buildKey, "cn", listOf("Wow-ARM64.exe" to md5("CN program")))
+        assertEquals(WowClientIntegrity.Result.Ok, WowClientIntegrity.verify(root) { key, region ->
+            assertEquals(buildKey, key)
+            assertEquals("eu", region)
+            manifest()
+        })
+        assertEquals(listOf("Wow-ARM64.exe" to md5("CN program")), WowClientIntegrity.load(buildKey, "cn"))
+        assertEquals(WowClientIntegrity.Result.Ok, WowClientIntegrity.verify(root, noFetch))
+    }
+
+    @Test fun aLegacyCacheWithNoNetworkPromptsForTheRegionalManifestInsteadOfRepair() {
+        File(keysDir, "$buildKey.keys").writeText("Wow-ARM64.exe\t${md5("CN program")}\n")
+        assertEquals(WowClientIntegrity.Result.RegionalManifestUnavailable("eu"), WowClientIntegrity.verify(root, noFetch))
+    }
 
     @Test fun originalFilesPass() {
-        WowClientIntegrity.remember(buildKey, manifest())
+        WowClientIntegrity.remember(buildKey, "eu", manifest())
         assertEquals(WowClientIntegrity.Result.Ok, WowClientIntegrity.verify(root, noFetch))
     }
 
     @Test fun aReplacedProgramOrDllStopsTheLaunch() {
-        WowClientIntegrity.remember(buildKey, manifest())
+        WowClientIntegrity.remember(buildKey, "eu", manifest())
         write("Wow-ARM64.exe", "evil program")
         write("game.dll", "evil dll")
         val result = WowClientIntegrity.verify(root, noFetch)
@@ -54,7 +86,7 @@ class WowClientIntegrityTest {
     }
 
     @Test fun aMissingProgramIsAMismatchButAMissingDllIsNot() {
-        WowClientIntegrity.remember(buildKey, manifest())
+        WowClientIntegrity.remember(buildKey, "eu", manifest())
         File(root, "_forever_/game.dll").delete()
         assertEquals(WowClientIntegrity.Result.Ok, WowClientIntegrity.verify(root, noFetch))
         File(root, "_forever_/Wow-ARM64.exe").delete()
@@ -62,32 +94,37 @@ class WowClientIntegrityTest {
     }
 
     @Test fun onlyTheProgramFolderIsChecked() {
-        WowClientIntegrity.remember(buildKey, manifest())
+        WowClientIntegrity.remember(buildKey, "eu", manifest())
         write("Utils/voice.dll", "changed voice library")
         assertEquals(WowClientIntegrity.Result.Ok, WowClientIntegrity.verify(root, noFetch))
-        assertEquals(listOf("Wow-ARM64.exe", "game.dll"), WowClientIntegrity.load(buildKey)!!.map { it.first })
+        assertEquals(listOf("Wow-ARM64.exe", "game.dll"), WowClientIntegrity.load(buildKey, "eu")!!.map { it.first })
     }
 
     @Test fun withoutAnyKeysTheCheckIsSkippedNotBlocking() {
         assertTrue(WowClientIntegrity.verify(root, noFetch) is WowClientIntegrity.Result.Skipped)
-        assertTrue(WowClientIntegrity.verify(root) { throw java.io.IOException("offline") } is WowClientIntegrity.Result.Skipped)
+        assertTrue(WowClientIntegrity.verify(root) { _, _ -> throw java.io.IOException("offline") } is WowClientIntegrity.Result.Skipped)
     }
 
     @Test fun fetchedKeysAreUsedAndKeptForTheNextLaunch() {
         var fetches = 0
-        val fetch: (String) -> List<Pair<String, String>>? = { key -> assertEquals(buildKey, key); fetches++; manifest() }
+        val fetch: (String, String) -> List<Pair<String, String>>? = { key, region ->
+            assertEquals(buildKey, key)
+            assertEquals("eu", region)
+            fetches++
+            manifest()
+        }
         assertEquals(WowClientIntegrity.Result.Ok, WowClientIntegrity.verify(root, fetch))
         assertEquals(WowClientIntegrity.Result.Ok, WowClientIntegrity.verify(root, fetch))
         assertEquals("fetched once per build", 1, fetches)
     }
 
     @Test fun keysWithoutTheProgramAreNotTrusted() {
-        WowClientIntegrity.remember(buildKey, listOf("game.dll" to md5("library")))
+        WowClientIntegrity.remember(buildKey, "eu", listOf("game.dll" to md5("library")))
         assertTrue(WowClientIntegrity.verify(root, noFetch) is WowClientIntegrity.Result.Skipped)
     }
 
     @Test fun anUnchangedFileIsNotHashedAgain() {
-        WowClientIntegrity.remember(buildKey, manifest())
+        WowClientIntegrity.remember(buildKey, "eu", manifest())
         assertEquals(WowClientIntegrity.Result.Ok, WowClientIntegrity.verify(root, noFetch))
         val verified = File(keysDir, "verified.txt").readLines()
         assertEquals(2, verified.size)
@@ -99,7 +136,7 @@ class WowClientIntegrityTest {
 
     @Test fun noBuildInfoSkips() {
         File(root, ".build.info").delete()
-        WowClientIntegrity.remember(buildKey, manifest())
+        WowClientIntegrity.remember(buildKey, "eu", manifest())
         assertTrue(WowClientIntegrity.verify(root, noFetch) is WowClientIntegrity.Result.Skipped)
     }
 

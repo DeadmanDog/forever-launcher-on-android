@@ -36,12 +36,11 @@ public class ViewTransformation {
     }
     public boolean isNativeAspectResolution() { return nativeAspectResolution; }
 
-    // Input uses exactly the continuous compositor transform, including the
-    // subpixel offset. Keep the historical integer offsets for other modes.
+    // The textured compositor centers the image at a continuous position.
     public float inputOffsetX(int outerWidth, int innerWidth) {
-        return nativeAspectResolution ? (outerWidth - innerWidth * aspect) * 0.5f : viewOffsetX;
+        return (outerWidth - innerWidth * aspect) * 0.5f;
     }
     public float inputOffsetY(int outerHeight, int innerHeight) {
-        return nativeAspectResolution ? (outerHeight - innerHeight * aspect) * 0.5f : viewOffsetY;
+        return (outerHeight - innerHeight * aspect) * 0.5f;
     }
 }

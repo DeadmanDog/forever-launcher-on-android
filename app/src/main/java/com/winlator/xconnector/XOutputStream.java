@@ -29,9 +29,16 @@ public class XOutputStream {
         void append(ByteBuffer src) {
             int length = src.remaining();
             if (data.capacity() - data.limit() < length) {
-                ByteBuffer grown = ByteBuffer.allocateDirect(Math.max(data.remaining() + length, data.capacity() * 2)).order(data.order());
-                grown.put(data).flip();
-                data = grown;
+                int needed = Math.addExact(data.remaining(), length);
+                if (needed <= data.capacity() && data.position() >= data.capacity() / 2) {
+                    // A partial drain freed the front half. Keep the same direct allocation.
+                    data.compact().flip();
+                } else {
+                    long target = Math.max(needed, Math.min(2L * data.capacity(), maxPendingBytes));
+                    ByteBuffer grown = ByteBuffer.allocateDirect((int)Math.min(Integer.MAX_VALUE, target)).order(data.order());
+                    grown.put(data).flip();
+                    data = grown;
+                }
             }
             int position = data.position(), limit = data.limit();
             data.limit(limit + length).position(limit);
@@ -197,7 +204,7 @@ public class XOutputStream {
                 while (buffer.hasRemaining()) {
                     int sent = noWait.send(buffer, buffer.position(), buffer.remaining(), fdToSend);
                     if (sent == -2) break;
-                    if (sent < 0 || sent > buffer.remaining()) throw new IOException("Socket write made invalid progress: " + sent);
+                    if (sent <= 0 || sent > buffer.remaining()) throw new IOException("Socket write made invalid progress: " + sent);
                     buffer.position(buffer.position() + sent);
                     if (sent > 0) fdToSend = -1;
                 }
@@ -248,7 +255,7 @@ public class XOutputStream {
                     while (head.data.hasRemaining()) {
                         int sent = noWait.send(head.data, head.data.position(), head.data.remaining(), head.ancillaryFd);
                         if (sent == -2) return false;
-                        if (sent < 0 || sent > head.data.remaining()) throw new IOException("Socket write made invalid progress: " + sent);
+                        if (sent <= 0 || sent > head.data.remaining()) throw new IOException("Socket write made invalid progress: " + sent);
                         head.data.position(head.data.position() + sent);
                         pendingBytes -= sent;
                         if (sent > 0) head.ancillaryFd = -1;

@@ -28,7 +28,7 @@ internal class GpuMemorySampler(
     private var fallback: Long? = null
 
     private fun readBytes(name: String): Long? =
-        runCatching { File(kgslDirectory, name).readText().trim().toLongOrNull() }.getOrNull()?.takeIf { it >= 0 }
+        SystemMetricsSources.readLongFromLine(File(kgslDirectory, name).path)?.takeIf { it >= 0 }
 
     fun bytes(): Long? {
         val pages = readBytes("page_alloc")

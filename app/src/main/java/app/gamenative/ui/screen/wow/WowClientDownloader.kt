@@ -21,6 +21,7 @@ object WowClientDownloader {
     const val FLAVOR_DIR = "_forever_"
     private const val PLATFORM_ARCH = "arm64"
     private const val EXCLUDED_ARCH = "x86_64"
+    private val CLIENT_REGION_TAGS = setOf("EU", "US", "KR", "TW", "CN")
 
     const val TARGET_PRODUCT = "wowf"
 
@@ -77,15 +78,18 @@ object WowClientDownloader {
             val header = lines.first().split("|").map { it.substringBefore("!") }
             lines.drop(1).map { header.zip(it.split("|")).toMap() }
         }.getOrDefault(emptyList())
-        val branch = (rows.firstOrNull { it["Product"] == TARGET_PRODUCT } ?: rows.firstOrNull { it["Product"] == LEGACY_PRODUCT })
-            ?.get("Branch")?.lowercase(Locale.ROOT)?.takeIf { it in setOf("us", "eu", "kr", "tw", "cn") }
-        return branch ?: when (Locale.getDefault().country.uppercase(Locale.ROOT)) {
-            "KR" -> "kr"
-            "TW", "HK" -> "tw"
-            in EU_COUNTRIES -> "eu"
-            else -> "us"
-        }
+        val index = productRowIndex(rows, TARGET_PRODUCT).takeIf { it >= 0 } ?: productRowIndex(rows, LEGACY_PRODUCT)
+        return clientRegion(rows.getOrNull(index)?.get("Branch"))
     }
+
+    internal fun clientRegion(branch: String?): String =
+        branch?.trim()?.uppercase(Locale.ROOT)?.takeIf { it in CLIENT_REGION_TAGS }?.lowercase(Locale.ROOT)
+            ?: when (Locale.getDefault().country.uppercase(Locale.ROOT)) {
+                "KR" -> "kr"
+                "TW", "HK" -> "tw"
+                in EU_COUNTRIES -> "eu"
+                else -> "us"
+            }
 
     /**
      * Sets up the full release in [gameRoot]: an empty folder (a new install without a PC) or a Classic beta install upgraded in
@@ -401,10 +405,11 @@ object WowClientDownloader {
 
     /** [region]: the branch to record (an install picks it); null keeps the one in .build.info. */
     fun updateGame(gameRoot: File, target: VersionCheckResult, onStatus: (String) -> Unit, region: String? = null) {
+        val installRegion = region?.let(::clientRegion) ?: region(gameRoot)
         val cdn = Cdn(
             hosts = target.remoteCdnHosts.ifEmpty { listOf("level3.blizzard.com", "us.cdn.blizzard.com") },
             path = target.remoteCdnPath.ifEmpty { "tpr/wow" },
-            region = region ?: runCatching { activeBuild(File(gameRoot, ".build.info"))["Branch"] }.getOrNull(),
+            region = installRegion,
         )
         requireKey(target.remoteBuildConfig)
         if (target.remoteCdnConfig.isNotBlank()) requireKey(target.remoteCdnConfig)
@@ -426,15 +431,10 @@ object WowClientDownloader {
             File(cdnDir, target.remoteCdnConfig).writeBytes(cdnConfigRaw)
         }
 
-        val install = parseInstall(blteDecode(cdn.require("data", buildConfig.getValue("install")[1])))
-        val files = install.filter { it.isClientBinary() }
-        check(files.isNotEmpty()) { "No Windows ARM64 client files in this build" }
-        // The launch-time check of the program and its DLLs (WowClientIntegrity) uses these keys from Blizzard's manifest.
-        if (blizzardHostsOnly(cdn.hosts)) WowClientIntegrity.remember(target.remoteBuildConfig, files.map { it.relativePath to it.ckey })
+        val files = verifiedClientEntries(cdn, buildConfig, installRegion)
 
         val clientDir = File(gameRoot, FLAVOR_DIR)
-        files.forEach { destination(clientDir, it.relativePath) }
-        val pending = files.filter { md5Hex(File(clientDir, it.relativePath)) != it.ckey }
+        val pending = pendingClientFiles(clientDir, files, null)
         // The archive indexes first and in parallel: a client file kept inside an archive is then found on disk. Looking it up
         // index by index over the network took minutes (one small request after another), the line was not the limit.
         if (cdnConfigRaw != null) {
@@ -452,7 +452,8 @@ object WowClientDownloader {
 
         // Last: until this row exists (or points at the new build) the install counts as unfinished and is simply run again.
         onStatus(Text.buildInfo().first)
-        upsertBuildInfo(File(gameRoot, ".build.info"), target, region)
+        upsertBuildInfo(File(gameRoot, ".build.info"), target, region?.let { installRegion })
+        if (blizzardHostsOnly(cdn.hosts)) WowClientIntegrity.remember(target.remoteBuildConfig, installRegion, files.map { it.relativePath to it.ckey })
     }
 
     private fun regionTags(branch: String): String {
@@ -512,7 +513,7 @@ object WowClientDownloader {
             "CDN Servers" to target.remoteCdnServers.joinToString(" "),
             "Product" to TARGET_PRODUCT,
         ).filterValues { it.isNotBlank() } + (region?.let { mapOf("Branch" to it, "Tags" to regionTags(it)) } ?: emptyMap())
-        val existing = rows.indexOfFirst { it["Product"] == TARGET_PRODUCT }
+        val existing = productRowIndex(rows, TARGET_PRODUCT)
         val updated = if (existing >= 0) {
             rows.mapIndexed { index, row -> if (index == existing) row + updates else row }
         } else {
@@ -525,38 +526,58 @@ object WowClientDownloader {
         writeAtomically(buildInfo, text.toByteArray())
     }
 
-    fun download(gameRoot: File, onStatus: (String) -> Unit) {
-        val row = activeBuild(File(gameRoot, ".build.info"))
+    /**
+     * Restore binaries from the build that owns the installed data. A null selection is used on first Play
+     * when the program is missing. A repair receives only the paths reported by the integrity check.
+     */
+    internal fun repairInstalledClient(
+        gameRoot: File, filesToRepair: Set<String>? = null,
+        cdnForRegion: (String?) -> Cdn = { Cdn(OFFICIAL_CDN_HOSTS, "tpr/wow", it) },
+        onStatus: (String) -> Unit,
+    ) {
+        val info = File(gameRoot, ".build.info")
+        val row = activeBuild(info)
         check(row["Product"] == TARGET_PRODUCT) { "Incompatible game product: ${row["Product"]}. Expected $TARGET_PRODUCT." }
-        val versionCheck = checkVersion(gameRoot)
-        if (versionCheck != null && versionCheck.remoteBuildConfig.isNotBlank()) {
-            updateGame(gameRoot, versionCheck, onStatus)
-        } else {
-            val row = activeBuild(File(gameRoot, ".build.info"))
-            val cdn = Cdn(
-                hosts = row.getValue("CDN Hosts").split(" ").filter { it.isNotBlank() },
-                path = row.getValue("CDN Path"),
-                region = row["Branch"],
-            )
-            onStatus(Text.reading(row["Version"].orEmpty()).first)
-            val buildConfig = parseConfig(String(cdn.requireConfig(row.getValue("Build Key"))))
-            val install = parseInstall(blteDecode(cdn.require("data", buildConfig.getValue("install")[1])))
-            val files = install.filter { it.isClientBinary() }
-            check(files.isNotEmpty()) { "No Windows ARM64 client files in this build" }
-            if (blizzardHostsOnly(cdn.hosts)) WowClientIntegrity.remember(row.getValue("Build Key"), files.map { it.relativePath to it.ckey })
-
-            val clientDir = File(gameRoot, FLAVOR_DIR)
-            files.forEach { destination(clientDir, it.relativePath) }
-            val pending = files.filter { md5Hex(File(clientDir, it.relativePath)) != it.ckey }
-            if (pending.isEmpty()) return
-
-            val cdnConfig = parseConfig(String(cdn.requireConfig(row.getValue("CDN Key"))))
-            syncIndices(gameRoot, cdn, cdnConfig, onStatus)
+        val buildKey = requireKey(row.getValue("Build Key").trim().lowercase(Locale.ROOT))
+        val installRegion = clientRegion(row["Branch"])
+        val cdn = cdnForRegion(installRegion)
+        onStatus(Text.reading(row["Version"].orEmpty()).first)
+        val config = parseConfig(String(cdn.requireConfig(buildKey)))
+        val files = verifiedClientEntries(cdn, config, installRegion)
+        val clientDir = File(gameRoot, FLAVOR_DIR)
+        val pending = pendingClientFiles(clientDir, files, filesToRepair)
+        val checkInstalledBuild = {
+            check(activeBuild(info) == row) { "The installed WoW build changed during repair. Restart the launcher and try again." }
+        }
+        if (pending.isNotEmpty()) {
             onStatus(Text.lookingUp().first)
-            val ekeys = EncodingLookup(cdn, buildConfig.getValue("encoding")[1]).find(pending.map { it.ckey }.toSet())
-            downloadClientFiles(cdn, clientDir, pending, ekeys, ArchiveLocator(cdn, gameRoot, cdnConfig.getValue("archives")), onStatus)
+            val ekeys = EncodingLookup(cdn, requireKey(config.getValue("encoding")[1])).find(pending.map { it.ckey }.toSet())
+            val archiveLocator = row["CDN Key"]?.trim()?.lowercase(Locale.ROOT)?.takeIf(String::isNotEmpty)?.let { key ->
+                val cdnConfig = parseConfig(String(cdn.requireConfig(requireKey(key))))
+                ArchiveLocator(cdn, gameRoot, cdnConfig["archives"].orEmpty())
+            }
+            downloadClientFiles(cdn, clientDir, pending, ekeys, archiveLocator, onStatus, checkInstalledBuild)
+        }
+        checkInstalledBuild()
+        WowClientIntegrity.remember(buildKey, installRegion, files.map { it.relativePath to it.ckey })
+    }
+
+    internal fun pendingClientFiles(clientDir: File, entries: List<InstallEntry>, requested: Set<String>?): List<InstallEntry> {
+        val names = requested?.map(::programPath)?.toSet()
+        val selected = entries.filter { names == null || it.relativePath in names }
+        if (names != null) {
+            val missing = names - selected.map { it.relativePath }.toSet()
+            check(missing.isEmpty()) { "Files missing from the installed build manifest: ${missing.joinToString(", ")}" }
+        }
+        return selected.groupBy { it.relativePath }.mapNotNull { (path, candidates) ->
+            val entry = candidates.first()
+            check(candidates.all { it.ckey == entry.ckey }) { "Conflicting content keys in the installed build manifest for $path" }
+            entry.takeIf { md5Hex(destination(clientDir, path)) != entry.ckey }
         }
     }
+
+    internal fun programPath(path: String): String =
+        if (path.equals(WowClientIntegrity.PROGRAM, ignoreCase = true)) WowClientIntegrity.PROGRAM else path
 
     /**
      * Keys read through hosts that came from .build.info (shared storage) are only as trustworthy as that file: they are kept for the
@@ -575,19 +596,31 @@ object WowClientDownloader {
      * ([WowClientIntegrity]). The build config must match its MD5 name and the install manifest the content key the config gives
      * it; anything else throws. Call on IO.
      */
-    internal fun officialClientKeys(buildKey: String, region: String?): List<Pair<String, String>> {
+    internal fun officialClientKeys(buildKey: String, region: String): List<Pair<String, String>> {
         val cdn = Cdn(OFFICIAL_CDN_HOSTS, "tpr/wow", region)
         val buildConfig = parseConfig(String(cdn.requireConfig(requireKey(buildKey))))
+        return verifiedClientEntries(cdn, buildConfig, region).map { it.relativePath to it.ckey }
+    }
+
+    private fun verifiedClientEntries(cdn: Cdn, buildConfig: Map<String, List<String>>, region: String): List<InstallEntry> {
         val install = buildConfig.getValue("install")
         val manifest = blteDecode(cdn.require("data", requireKey(install[1])))
         val actual = hex(MessageDigest.getInstance("MD5").digest(manifest), 0, 16)
         if (!actual.equals(install[0], ignoreCase = true)) throw IOException("Install manifest checksum mismatch")
-        return parseInstall(manifest).filter { it.isClientBinary() }.map { it.relativePath to it.ckey }
+        val regionTag = region.uppercase(Locale.ROOT)
+        // Blizzard lists CN and global ARM64 executables under the same name with different content keys.
+        // Entries without region tags are common to every installation.
+        val entries = parseInstall(manifest).filter {
+            it.isClientBinary() && (regionTag in it.tags || it.tags.none(CLIENT_REGION_TAGS::contains))
+        }.distinctBy { it.relativePath to it.ckey }
+        check(entries.any { it.relativePath == WowClientIntegrity.PROGRAM }) { "No Windows ARM64 game program in the $regionTag install manifest." }
+        check(entries.map { it.relativePath }.distinct().size == entries.size) { "Ambiguous Windows ARM64 files in the $regionTag install manifest." }
+        return entries
     }
 
     /** Downloads [pending] client files (loose CDN files or archive members) in parallel ranges, with size and speed in the status. */
     private fun downloadClientFiles(cdn: Cdn, clientDir: File, pending: List<InstallEntry>, ekeys: Map<String, String>,
-                                    archives: ArchiveLocator?, onStatus: (String) -> Unit) {
+                                    archives: ArchiveLocator?, onStatus: (String) -> Unit, beforeReplace: () -> Unit = {}) {
         pending.forEachIndexed { index, entry ->
             val meter = TransferMeter()
             var size = 0L
@@ -603,12 +636,14 @@ object WowClientDownloader {
             dest.parentFile?.mkdirs()
             val temp = File(dest.parentFile, "${dest.name}.download")
             val digest = MessageDigest.getInstance("MD5")
-            DigestOutputStream(temp.outputStream().buffered(), digest).use { blteDecode(encoded, it) }
-            if (hex(digest.digest(), 0, 16) != entry.ckey) {
+            try {
+                DigestOutputStream(temp.outputStream().buffered(), digest).use { blteDecode(encoded, it) }
+                if (hex(digest.digest(), 0, 16) != entry.ckey) throw IOException("Checksum mismatch for ${entry.name}")
+                beforeReplace()
+                replaceAtomically(temp, dest)
+            } finally {
                 temp.delete()
-                throw IOException("Checksum mismatch for ${entry.name}")
             }
-            replaceAtomically(temp, dest)
         }
     }
 
@@ -690,7 +725,7 @@ object WowClientDownloader {
     }
 
     internal data class InstallEntry(val name: String, val ckey: String, val tags: Set<String>) {
-        val relativePath get() = name.replace('\\', '/')
+        val relativePath get() = programPath(name.replace('\\', '/'))
 
         fun isClientBinary(): Boolean {
             if ("Windows" !in tags || PLATFORM_ARCH !in tags || EXCLUDED_ARCH in tags) return false
@@ -708,6 +743,7 @@ object WowClientDownloader {
      * level3.ssl.blizzard.com 2.5 MB/s; Europe's cdns row lists only level3.
      */
     internal class Cdn(val hosts: List<String>, val path: String, region: String? = null) {
+        private class RangeResponseException(message: String) : IOException(message)
         /** Hosts whose TLS handshake failed in this process; the servers mirror each other, the next one is used. */
         private val untrustedHosts: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
         private val tryHosts: List<String> =
@@ -776,7 +812,8 @@ object WowClientDownloader {
                     }
                 }.map { it.get() }.all { it }
             } catch (e: ExecutionException) {
-                throw e.cause ?: e
+                val cause = e.cause ?: e
+                if (range == null && cause is RangeResponseException) false else throw cause
             } finally {
                 pool.shutdownNow()
             }
@@ -785,7 +822,12 @@ object WowClientDownloader {
 
         fun fetch(kind: String, key: String, range: LongRange? = null, onBytes: ((Long) -> Unit)? = null): ByteArray? {
             val base = requireKey(key.substringBefore('.')).lowercase(java.util.Locale.ROOT)
+            val requestedBytes = range?.let {
+                require(it.first >= 0 && !it.isEmpty() && it.last - it.first < Int.MAX_VALUE)
+                (it.last - it.first + 1).toInt()
+            }
             var failure: IOException? = null
+            var rangeFailure: RangeResponseException? = null
             var missing = false
             for (host in tryHosts) {
                 if (!HOST_PATTERN.matches(host) || host in untrustedHosts) continue
@@ -798,6 +840,25 @@ object WowClientDownloader {
                 try {
                     Net.http.newCall(request).execute().use { response ->
                         when {
+                            response.isSuccessful && range != null && requestedBytes != null -> {
+                                val expected = "bytes ${range.first}-${range.last}/"
+                                if (response.code != 206 || response.header("Content-Range")?.startsWith(expected, ignoreCase = true) != true) {
+                                    // A mirror can send the whole archive with 200. Try the next one without reading that body.
+                                    throw RangeResponseException("CDN did not return $expected from $host")
+                                }
+                                val bytes = ByteArray(requestedBytes)
+                                response.body!!.byteStream().use { input ->
+                                    var offset = 0
+                                    while (offset < bytes.size) {
+                                        val n = input.read(bytes, offset, bytes.size - offset)
+                                        if (n < 0) throw RangeResponseException("Truncated CDN range from $host")
+                                        offset += n
+                                        onBytes?.invoke(n.toLong())
+                                    }
+                                    if (input.read() != -1) throw RangeResponseException("Oversized CDN range from $host")
+                                }
+                                return bytes
+                            }
                             response.isSuccessful -> return if (onBytes == null) response.body!!.bytes() else {
                                 val body = response.body!!
                                 val out = ByteArrayOutputStream(body.contentLength().takeIf { it in 0..Int.MAX_VALUE }?.toInt() ?: 65536)
@@ -823,8 +884,10 @@ object WowClientDownloader {
                     failure = e
                 } catch (e: IOException) {
                     failure = e
+                    if (e is RangeResponseException) rangeFailure = e
                 }
             }
+            rangeFailure?.let { throw it }
             if (missing) return null
             throw failure ?: IOException("No CDN hosts in .build.info")
         }
@@ -946,13 +1009,16 @@ object WowClientDownloader {
         }
     }
 
+    private fun productRowIndex(rows: List<Map<String, String>>, product: String): Int =
+        rows.indexOfFirst { it["Product"] == product && it["Active"] == "1" }.takeIf { it >= 0 }
+            ?: rows.indexOfFirst { it["Product"] == product }
+
     internal fun activeBuild(buildInfo: File, product: String = TARGET_PRODUCT): Map<String, String> {
         check(buildInfo.isFile) { "Missing .build.info in ${buildInfo.parent}" }
         val lines = buildInfo.readLines().filter { it.isNotBlank() }
         val header = lines.first().split("|").map { it.substringBefore("!") }
         val rows = lines.drop(1).map { header.zip(it.split("|")).toMap() }
-        return rows.firstOrNull { it["Product"] == product && it["Active"] == "1" }
-            ?: rows.firstOrNull { it["Product"] == product }
+        return rows.getOrNull(productRowIndex(rows, product))
             ?: rows.firstOrNull { it["Active"] == "1" }
             ?: rows.firstOrNull()
             ?: throw IllegalStateException("No build in .build.info")

@@ -17,7 +17,8 @@ internal class DiagnosticFrames {
             windows.clear()
         }
         val w = windows.getOrPut(window) { Window() }
-        if (w.last != 0L && now > w.last) {
+        if (now <= w.last) return
+        if (w.last != 0L) {
             val delta = now - w.last
             w.count++; w.sum += delta; w.max = maxOf(w.max, delta)
             if (delta > 33_333_333L) w.over33++

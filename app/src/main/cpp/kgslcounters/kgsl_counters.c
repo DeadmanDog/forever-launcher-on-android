@@ -28,7 +28,14 @@ static uint64_t gpu_addr;
 static volatile uint32_t *gpu_map;
 
 #define CP_REG_TO_MEM 0x3e
-#define RESULT_DWORD 256
+#define RESULT_DWORD 3840
+#define GPU_BUF_BYTES 16384
+#define NOP_DWORDS 2048
+#define CP_NOP 0x10
+#define CP_INDIRECT_BUFFER 0x3f
+#define NOP_IB_DWORD 512
+#define NOP_IB_CALLS 48
+#define MIN_AO_TICKS 1000
 
 static unsigned odd_parity(unsigned v)
 {
@@ -52,7 +59,7 @@ static int gpu_setup_locked(void)
         return -1;
     }
     gpu_ctx = ctx.drawctxt_id;
-    struct kgsl_gpuobj_alloc alloc = { .size = 4096, .flags = (uint64_t)KGSL_CACHEMODE_UNCACHED << KGSL_CACHEMODE_SHIFT };
+    struct kgsl_gpuobj_alloc alloc = { .size = GPU_BUF_BYTES, .flags = (uint64_t)KGSL_CACHEMODE_UNCACHED << KGSL_CACHEMODE_SHIFT };
     if (ioctl(fd, IOCTL_KGSL_GPUOBJ_ALLOC, &alloc)) {
         snprintf(gpu_status, sizeof(gpu_status), "alloc: %s", strerror(errno));
         return -1;
@@ -64,28 +71,42 @@ static int gpu_setup_locked(void)
         return -1;
     }
     gpu_addr = info.gpuaddr;
-    void *map = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, (off_t)alloc.id << 12);
+    void *map = mmap(NULL, GPU_BUF_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, (off_t)alloc.id << 12);
     if (map == MAP_FAILED) {
         snprintf(gpu_status, sizeof(gpu_status), "mmap: %s", strerror(errno));
         return -1;
     }
     gpu_map = map;
+    unsigned nop = NOP_IB_DWORD;
+    gpu_map[nop++] = pkt7(CP_NOP, NOP_DWORDS);
+    for (int k = 0; k < NOP_DWORDS; k++) gpu_map[nop++] = 0;
+    uint64_t nop_addr = gpu_addr + NOP_IB_DWORD * 4u;
     unsigned n = 0;
-    for (int i = 0; i < SLOTS; i++) {
-        unsigned regs[2] = { offsets[i], offsets_hi[i] };
-        for (int h = 0; h < 2; h++) {
-            uint64_t dest = gpu_addr + (RESULT_DWORD + i * 2 + h) * 4u;
-            gpu_map[n++] = pkt7(CP_REG_TO_MEM, 3);
-            gpu_map[n++] = (regs[h] & 0x3ffff) | (1u << 18);
-            gpu_map[n++] = (uint32_t)dest;
-            gpu_map[n++] = (uint32_t)(dest >> 32);
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass) {
+            for (int c = 0; c < NOP_IB_CALLS; c++) {
+                gpu_map[n++] = pkt7(CP_INDIRECT_BUFFER, 3);
+                gpu_map[n++] = (uint32_t)nop_addr;
+                gpu_map[n++] = (uint32_t)(nop_addr >> 32);
+                gpu_map[n++] = NOP_DWORDS + 1;
+            }
+        }
+        for (int i = 0; i < SLOTS; i++) {
+            unsigned regs[2] = { offsets[i], offsets_hi[i] };
+            for (int h = 0; h < 2; h++) {
+                uint64_t dest = gpu_addr + (RESULT_DWORD + pass * SLOTS * 2 + i * 2 + h) * 4u;
+                gpu_map[n++] = pkt7(CP_REG_TO_MEM, 3);
+                gpu_map[n++] = (regs[h] & 0x3ffff) | (1u << 18);
+                gpu_map[n++] = (uint32_t)dest;
+                gpu_map[n++] = (uint32_t)(dest >> 32);
+            }
         }
     }
     gpu_map[RESULT_DWORD - 1] = n;
     return 0;
 }
 
-static int gpu_read_locked(jlong *values)
+static int gpu_read_locked(jlong *values, jlong *mhz)
 {
     if (gpu_state < 0) return -1;
     if (gpu_state == 0) {
@@ -98,7 +119,7 @@ static int gpu_read_locked(jlong *values)
         if (gpu_setup_locked()) { gpu_state = -1; return -1; }
         gpu_state = 1;
     }
-    for (int i = 0; i < SLOTS * 2; i++) gpu_map[RESULT_DWORD + i] = 0xffffffffu;
+    for (int i = 0; i < SLOTS * 4; i++) gpu_map[RESULT_DWORD + i] = 0xffffffffu;
     struct kgsl_command_object cmd = { .gpuaddr = gpu_addr, .size = gpu_map[RESULT_DWORD - 1] * 4u, .flags = KGSL_CMDLIST_IB, .id = gpu_obj };
     struct kgsl_gpu_command req = { .flags = KGSL_CMDBATCH_SUBMIT_IB_LIST, .cmdlist = (uintptr_t)&cmd, .cmdsize = sizeof(cmd),
                                     .numcmds = 1, .context_id = gpu_ctx };
@@ -115,16 +136,30 @@ static int gpu_read_locked(jlong *values)
         gpu_state = -1;
         return -1;
     }
-    for (int i = 0; i < SLOTS; i++) {
-        uint32_t lo = gpu_map[RESULT_DWORD + i * 2], hi = gpu_map[RESULT_DWORD + i * 2 + 1];
-        if (lo == 0xffffffffu && hi == 0xffffffffu) {
-            snprintf(gpu_status, sizeof(gpu_status), "no data written");
-            gpu_state = -1;
-            return -1;
+    uint64_t first[SLOTS], second[SLOTS];
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < SLOTS; i++) {
+            uint32_t lo = gpu_map[RESULT_DWORD + pass * SLOTS * 2 + i * 2], hi = gpu_map[RESULT_DWORD + pass * SLOTS * 2 + i * 2 + 1];
+            if (lo == 0xffffffffu && hi == 0xffffffffu) {
+                snprintf(gpu_status, sizeof(gpu_status), "no data written");
+                gpu_state = -1;
+                return -1;
+            }
+            (pass ? second : first)[i] = ((uint64_t)hi << 32) | lo;
         }
-        values[i + 1] = (jlong)(((uint64_t)hi << 32) | lo);
+    for (int i = 0; i < SLOTS; i++) values[i + 1] = (jlong)second[i];
+    *mhz = -1;
+    uint64_t ticks = second[SLOTS - 1] - first[SLOTS - 1];
+    if (second[SLOTS - 1] > first[SLOTS - 1] && ticks >= MIN_AO_TICKS) {
+        for (int i = 0; i < SLOTS - 1; i++) {
+            if (second[i] <= first[i]) continue;
+            jlong value = (jlong)((second[i] - first[i]) * 192ull / (ticks * 10ull));
+            if (value >= 1 && value <= 4000 && value > *mhz) *mhz = value;
+        }
     }
-    snprintf(gpu_status, sizeof(gpu_status), "ok cp0=%lld cp1=%lld ao=%lld", (long long)values[1], (long long)values[2], (long long)values[3]);
+    snprintf(gpu_status, sizeof(gpu_status), "ok cp0=%llu..%llu cp1=%llu..%llu ao_ticks=%llu mhz=%lld",
+             (unsigned long long)first[0], (unsigned long long)second[0], (unsigned long long)first[1], (unsigned long long)second[1],
+             (unsigned long long)ticks, (long long)*mhz);
     return 0;
 }
 static char status[256];
@@ -168,12 +203,13 @@ Java_app_gamenative_ui_widget_KgslCounters_nativeStatus(JNIEnv *env, jclass cls)
     return result;
 }
 
-/* [CLOCK_MONOTONIC ns, CP countable 0, CP countable 1, always-on]; -1 for a counter that is not available. */
+/* [CLOCK_MONOTONIC ns, CP countable 0, CP countable 1, always-on, GPU MHz measured inside one GPU-side read]; -1 when not available. */
 JNIEXPORT jlongArray JNICALL
 Java_app_gamenative_ui_widget_KgslCounters_nativeRead(JNIEnv *env, jclass cls)
 {
     (void)cls;
-    jlong values[SLOTS + 1];
+    jlong values[SLOTS + 2];
+    values[SLOTS + 1] = -1;
     pthread_mutex_lock(&lock);
     open_locked();
     struct timespec ts;
@@ -209,7 +245,9 @@ Java_app_gamenative_ui_widget_KgslCounters_nativeRead(JNIEnv *env, jclass cls)
         } else if (n) {
             snprintf(read_status + used, sizeof(read_status) - used, " combined=%s", strerror(errno));
             jlong gpu[SLOTS + 1];
-            if (gpu_read_locked(gpu) == 0) {
+            jlong mhz = -1;
+            if (gpu_read_locked(gpu, &mhz) == 0) {
+                values[SLOTS + 1] = mhz;
                 clock_gettime(CLOCK_MONOTONIC, &ts);
                 values[0] = (jlong)ts.tv_sec * 1000000000LL + ts.tv_nsec;
                 for (int i = 0; i < SLOTS; i++) values[i + 1] = gpu[i + 1];
@@ -217,7 +255,7 @@ Java_app_gamenative_ui_widget_KgslCounters_nativeRead(JNIEnv *env, jclass cls)
         }
     }
     pthread_mutex_unlock(&lock);
-    jlongArray result = (*env)->NewLongArray(env, SLOTS + 1);
-    if (result) (*env)->SetLongArrayRegion(env, result, 0, SLOTS + 1, values);
+    jlongArray result = (*env)->NewLongArray(env, SLOTS + 2);
+    if (result) (*env)->SetLongArrayRegion(env, result, 0, SLOTS + 2, values);
     return result;
 }

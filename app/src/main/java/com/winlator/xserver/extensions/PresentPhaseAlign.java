@@ -9,6 +9,7 @@ package com.winlator.xserver.extensions;
 final class PresentPhaseAlign {
     private long offsetNs;
     private long lastWindow = -1;
+    private long lastRefreshNs;
     private boolean settling;
 
     PresentPhaseAlign() { }
@@ -26,8 +27,12 @@ final class PresentPhaseAlign {
     long offsetNs() { return offsetNs; }
 
     long update(long window, long meanNs, long concentration, long refreshNs) {
-        if (window == lastWindow || refreshNs <= 0) return offsetNs;
+        // A zero-confidence sample can be an inconsistent native read. It must not
+        // consume the window or the settling step before a complete sample arrives.
+        if (refreshNs <= 0 || concentration <= 0 || (window == lastWindow && refreshNs == lastRefreshNs)) return offsetNs;
+        // A recreated renderer starts numbering windows again and may be on a different panel mode.
         lastWindow = window;
+        lastRefreshNs = refreshNs;
         // A delay learned at another refresh rate (60 -> 120 Hz) is folded into the new refresh: more than one refresh pushed every
         // release past a vsync.
         if (offsetNs >= refreshNs) offsetNs = Math.floorMod(offsetNs, refreshNs);

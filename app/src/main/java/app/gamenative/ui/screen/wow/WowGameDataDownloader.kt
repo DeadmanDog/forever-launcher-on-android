@@ -30,30 +30,49 @@ internal object WowGameDataDownloader {
     private class Result(val job: Job, val data: ByteArray)
 
     fun run(context: Context, gameRoot: File, cancelled: () -> Boolean, onProgress: (Progress) -> Unit) {
+        if (cancelled()) return
         onProgress(Progress(0, 0, 0.0, true))
+        if (cancelled()) return
         val row = WowClientDownloader.activeBuild(File(gameRoot, ".build.info"))
         check(row["Product"] == WowClientDownloader.TARGET_PRODUCT) { "Install the game first." }
         val cdn = WowClientDownloader.Cdn(row.getValue("CDN Hosts").split(" ").filter { it.isNotBlank() }, row.getValue("CDN Path"), row["Branch"])
         val buildConfig = WowClientDownloader.parseConfig(String(cdn.requireConfig(row.getValue("Build Key"))))
+        if (cancelled()) return
         val cdnConfig = WowClientDownloader.parseConfig(String(cdn.requireConfig(row.getValue("CDN Key"))))
+        if (cancelled()) return
         val locale = WowGameData.locale(context, gameRoot)
         val counter = WowClientDownloader.DownloadManifestCounter(
             setOf("Windows", "arm64", locale, row["Branch"].orEmpty().uppercase(java.util.Locale.ROOT), "speech", "text"), keep = true)
         WowClientDownloader.blteDecode(cdn.require("data", buildConfig.getValue("download")[1]), counter)
         val entries = counter.selectedEntries()
+        if (cancelled()) return
         val total = entries.sizes.sum()
 
         val template = context.assets.open("casc/shmem.template").use { it.readBytes() }
-        val storage = WowCasc.Storage.open(File(gameRoot, "Data/data"), template)
+        val done = WowCasc.Storage.open(File(gameRoot, "Data/data"), template).use { storage ->
+            downloadMissing(gameRoot, storage, entries, total, cdn, cdnConfig.getValue("archives"), cancelled, onProgress)
+        }
+        onProgress(Progress(done, total, 0.0, false))
+    }
+
+    private fun downloadMissing(
+        gameRoot: File,
+        storage: WowCasc.Storage,
+        entries: WowClientDownloader.DownloadManifestCounter.Entries,
+        total: Long,
+        cdn: WowClientDownloader.Cdn,
+        archives: List<String>,
+        cancelled: () -> Boolean,
+        onProgress: (Progress) -> Unit,
+    ): Long {
         val present = storage.presentPrefixes()
         fun prefix(i: Int) = ByteBuffer.wrap(entries.keys, i * 16, 8).long
         val todo = (0 until entries.count).filter { present.binarySearch(prefix(it)) < 0 }.toIntArray()
         var done = total - todo.sumOf { entries.sizes[it] }
         onProgress(Progress(done, total, 0.0, true))
-        if (todo.isEmpty()) { storage.close(); onProgress(Progress(total, total, 0.0, false)); return }
+        if (todo.isEmpty() || cancelled()) return done
 
         // Where each missing file sits: the CDN archive indexes the install keeps in Data/indices (fetched when missing).
-        val archives = cdnConfig.getValue("archives")
         val byPrefix = todo.sortedBy { prefix(it) }.toIntArray()
         val prefixes = LongArray(byPrefix.size) { prefix(byPrefix[it]) }
         val archiveOf = IntArray(entries.count) { -1 }
@@ -64,6 +83,7 @@ internal object WowGameDataDownloader {
         try {
             archives.mapIndexed { ai, archive ->
                 locator.submit {
+                    if (cancelled()) return@submit
                     val local = File(indices, "$archive.index")
                     val cached = if (local.isFile) local.readBytes().takeIf { wholeIndex(it.size) } else null
                     val data = cached ?: (cdn.fetch("data", "$archive.index") ?: return@submit).also { writeAtomically(local, it) }
@@ -89,6 +109,7 @@ internal object WowGameDataDownloader {
                 }
             }.forEach { it.get() }
         } finally { locator.shutdownNow() }
+        if (cancelled()) return done
 
         // Jobs: priority first, then archive and offset; neighbouring files of an archive are fetched as one range.
         val ordered = todo.sortedWith(compareBy<Int>({ entries.priorities[it].toInt() }, { archiveOf[it] }, { offsetOf[it] })).toIntArray()
@@ -156,10 +177,9 @@ internal object WowGameDataDownloader {
             }
         } finally {
             pool.shutdownNow()
-            storage.close()
         }
         failure.get()?.let { throw it }
-        onProgress(Progress(done, total, 0.0, false))
+        return done
     }
 
     /**
@@ -181,11 +201,30 @@ internal object WowGameDataDownloader {
 
     private fun hexKey(keys: ByteArray, i: Int) = (0 until 16).joinToString("") { "%02x".format(keys[i * 16 + it]) }
 
-    /** The encoding key is the MD5 of the BLTE header (or of the whole blob when it has no chunk table). */
-    private fun verify(keys: ByteArray, item: Int, data: ByteArray, off: Int, len: Int) {
-        check(len >= 8 && data[off] == 'B'.code.toByte() && data[off + 1] == 'L'.code.toByte()) { "Corrupt download: not BLTE" }
-        val headerSize = ByteBuffer.wrap(data, off + 4, 4).int
-        val md5 = MessageDigest.getInstance("MD5").apply { update(data, off, if (headerSize > 0) headerSize else len) }.digest()
-        check((0 until 16).all { md5[it] == keys[item * 16 + it] }) { "Corrupt download: checksum mismatch" }
+    /** Validates the existing BLTE checksums before adding an asset to the playable CASC data. */
+    internal fun verify(keys: ByteArray, item: Int, data: ByteArray, off: Int, len: Int) {
+        check(len >= 8 && off >= 0 && off <= data.size - len) { "Corrupt download: truncated BLTE" }
+        val entry = ByteBuffer.wrap(data, off, len).slice()
+        check(entry.int == 0x424c5445) { "Corrupt download: not BLTE" }
+        val headerSize = entry.int
+        check(headerSize == 0 || headerSize in 12..len) { "Corrupt download: invalid BLTE header size" }
+        val digest = MessageDigest.getInstance("MD5")
+        digest.update(data, off, if (headerSize > 0) headerSize else len)
+        val contentKey = digest.digest()
+        check(contentKey.indices.all { contentKey[it] == keys[item * 16 + it] }) { "Corrupt download: checksum mismatch" }
+        if (headerSize == 0) return
+
+        val count = entry.int and 0xffffff
+        check(count > 0 && count <= (headerSize - 12) / 24) { "Corrupt download: truncated BLTE chunk table" }
+        var offset = headerSize
+        repeat(count) {
+            val size = entry.int
+            entry.int // Decoded size; the encoded bytes below are what the chunk checksum covers.
+            check(size > 0 && size <= len - offset) { "Corrupt download: truncated BLTE chunk" }
+            digest.update(data, off + offset, size)
+            check(digest.digest().all { it == entry.get() }) { "Corrupt download: BLTE chunk checksum mismatch" }
+            offset += size
+        }
+        check(offset == len) { "Corrupt download: unexpected BLTE data length" }
     }
 }

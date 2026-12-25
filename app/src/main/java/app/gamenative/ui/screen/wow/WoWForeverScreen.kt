@@ -388,7 +388,7 @@ private fun WoWForeverScreenContent(
         // Review 2026-11-13: one launch at a time, whatever cleared isLaunching meanwhile (a resume, a reset event).
         if (launchJob?.isActive == true) return
         // An addon install/update/remove still writing to AddOns finishes first (the button is disabled meanwhile).
-        if (isPreparingBundledComponents || isLaunching || isWrongGame || isUpgradableBeta || storageBusy || WowAddonJobs.running > 0) return
+        if (isPreparingBundledComponents || isUpdating || isLaunching || isWrongGame || isUpgradableBeta || storageBusy || WowAddonJobs.running > 0) return
         // Play during the full game-data download: the download stops (keeping what it has, the storage closed and saved) and the
         // game starts; it then fetches what it needs itself, and CONTINUE later goes on at full speed.
         if (WowDataDownloadState.running) {
@@ -448,27 +448,27 @@ private fun WoWForeverScreenContent(
                 }
 
                 val arm64Exe = File(gamePath, "${WowClientDownloader.FLAVOR_DIR}/Wow-ARM64.exe")
-                if (!arm64Exe.exists()) {
-                    try {
-                        WowClientDownloader.download(File(gamePath)) { msg ->
-                            scope.launch(Dispatchers.Main) { statusText = msg }
-                        }
-                    } catch (e: Exception) {
-                        if (!arm64Exe.exists()) {
-                            throw IllegalStateException(t("Couldn't download the game program (Wow-ARM64.exe): ", "Nem sikerült letölteni a játékprogramot (Wow-ARM64.exe): ") +
-                                WowI18n.localize(context, e.message.orEmpty()), e)
-                        }
-
+                if (!arm64Exe.isFile) {
+                    WowClientDownloader.repairInstalledClient(File(gamePath)) { msg ->
+                        scope.launch(Dispatchers.Main) { statusText = msg }
+                    }
+                    check(arm64Exe.isFile) {
+                        t("The installed build's Wow-ARM64.exe could not be restored.", "A telepített build Wow-ARM64.exe fájlját nem sikerült helyreállítani.")
                     }
                 }
 
                 // Review 2026-11-13 (security): the game folder is shared storage; the program and its DLLs must be Blizzard's.
                 scope.launch(Dispatchers.Main) { statusText = t("Checking the game program...", "A játékprogram ellenőrzése...") }
-                val integrity = WowClientIntegrity.verify(File(gamePath)) { buildKey ->
-                    WowClientIntegrity.fetchOfficialKeys(context, File(gamePath), buildKey)
+                val integrity = WowClientIntegrity.verify(File(gamePath)) { buildKey, region ->
+                    WowClientIntegrity.fetchOfficialKeys(context, buildKey, region)
                 }
                 WowDiagnostics.lifecycle(context, "launcher.integrity ${integrity.javaClass.simpleName}")
                 if (integrity is WowClientIntegrity.Result.Mismatch) throw WowClientIntegrity.MismatchException(integrity.files)
+                if (integrity is WowClientIntegrity.Result.RegionalManifestUnavailable) {
+                    val region = integrity.region.uppercase(java.util.Locale.ROOT)
+                    throw IllegalStateException(t("Could not verify the installed $region build. Connect to the internet and try Play again.",
+                        "A telepített $region build ellenőrzéséhez csatlakozz az internethez, majd nyomd meg újra a Play gombot."))
+                }
 
                 val isAdreno8xx = isAdreno8xxDevice(context)
                 val gpuLabel = if (isAdreno8xx) "Adreno 8xx" else "Adreno 740"
@@ -583,8 +583,8 @@ private fun WoWForeverScreenContent(
         }
     }
 
-    /** Downloads Blizzard's original program files again (the client download repairs every file whose MD5 differs), then plays. */
-    fun performClientRepair() {
+    /** Restores the listed files for the installed build before handing back to Play. */
+    fun performClientRepair(files: List<String>) {
         if (isPreparingBundledComponents || isUpdating || isLaunching || storageBusy || WowDataDownloadState.running) return
         if (!hasStorageAccess) {
             showStoragePermissionDialog = true
@@ -593,16 +593,30 @@ private fun WoWForeverScreenContent(
         isUpdating = true
         updateStatusText = t("Connecting to Blizzard CDN...", "Csatlakozás a Blizzard CDN-hez...")
         errorMessage = null
+        val root = File(gamePath)
         scope.launch(Dispatchers.IO) {
             try {
-                WowClientDownloader.download(File(gamePath)) { msg ->
+                check(PluviaApp.awaitGameSetup(30_000) && PluviaApp.awaitTeardown(30_000) && !PluviaApp.keepAlive) {
+                    t("The previous game session is still closing.", "Az előző játékmenet még záródik.")
+                }
+                WowClientDownloader.repairInstalledClient(root, files.toSet()) { msg ->
                     scope.launch(Dispatchers.Main) { updateStatusText = msg }
+                }
+                when (val verified = WowClientIntegrity.verify(root) { key, region ->
+                    WowClientIntegrity.fetchOfficialKeys(context, key, region)
+                }) {
+                    WowClientIntegrity.Result.Ok -> Unit
+                    is WowClientIntegrity.Result.Mismatch -> throw IllegalStateException(
+                        t("These files still differ after repair: ", "Ezek a fájlok a javítás után is eltérnek: ") + verified.files.joinToString(", ")
+                    )
+                    is WowClientIntegrity.Result.Skipped, is WowClientIntegrity.Result.RegionalManifestUnavailable -> throw IllegalStateException(
+                        t("Could not verify the installed build after repair.", "A javítás után nem sikerült ellenőrizni a telepített buildet.")
+                    )
                 }
                 withContext(Dispatchers.Main) {
                     checkFiles()
-                    versionStatus = null
                     isUpdating = false
-                    launchGame()
+                    if (File(gamePath) == root) launchGame()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1298,7 +1312,7 @@ private fun WoWForeverScreenContent(
                     fontSize = 13.sp, color = WowTheme.palette.text, lineHeight = 18.sp)
             },
             confirmButton = {
-                Button(onClick = { changedClientFiles = null; performClientRepair() },
+                Button(onClick = { changedClientFiles = null; performClientRepair(files) },
                     colors = ButtonDefaults.buttonColors(containerColor = WowTheme.palette.accentFill, contentColor = Color.White), shape = RoundedCornerShape(10.dp)) {
                     Text(tx("REPAIR", "JAVÍTÁS"), fontWeight = FontWeight.Bold)
                 }

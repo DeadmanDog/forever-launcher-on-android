@@ -22,12 +22,16 @@ class FrameTimeStats(
     private var last = 0L
     @Volatile private var interestUntilNs = 0L
 
-    @Synchronized fun record(nowNs: Long) {
-        // Nobody read the statistics lately (the HUD rows are off or the HUD is hidden): the present path does no work at all.
+    fun record(nowNs: Long) {
         if (onDemand && nowNs > interestUntilNs) return
+        synchronized(this) { recordActive(nowNs) }
+    }
+
+    private fun recordActive(nowNs: Long) {
         val previous = last
+        if (nowNs <= previous) return
         last = nowNs
-        if (previous == 0L || nowNs <= previous) return
+        if (previous == 0L) return
         val delta = nowNs - previous
         if (delta > PAUSE_NS) return
         times[head] = nowNs
@@ -45,20 +49,36 @@ class FrameTimeStats(
         interestUntilNs = nowNs + INTEREST_NS
         // Only the copy of the window happens under the lock: record() runs on the present path and must never wait for a sort.
         val sorted: IntArray
-        var count = 0
+        val count: Int
         var recentSum = 0L
-        var recentCount = 0
+        val recentCount: Int
         synchronized(this) {
-            if (size == 0) return null
-            sorted = IntArray(size)
-            for (i in 0 until size) {
-                val index = (head - size + i + capacity) % capacity
-                val time = times[index]
-                if (time >= nowNs - windowNs) sorted[count++] = intervalsUs[index]
-                if (time >= nowNs - RECENT_NS) { recentSum += intervalsUs[index]; recentCount++ }
+            // Find the requested slice in timestamp order. Do not copy or scan expired ring entries.
+            val start = (head - size + capacity) % capacity
+            fun boundary(value: Long, inclusive: Boolean): Int {
+                var lo = 0
+                var hi = size
+                while (lo < hi) {
+                    val mid = (lo + hi) ushr 1
+                    val time = times[(start + mid) % capacity]
+                    if (time < value || (inclusive && time == value)) lo = mid + 1 else hi = mid
+                }
+                return lo
             }
+            val first = boundary(nowNs - windowNs, false)
+            val end = boundary(nowNs, true)
+            count = end - first
+            if (count < MIN_FRAMES) return null
+            val recent = maxOf(first, boundary(nowNs - RECENT_NS, false))
+            if (recent == end) return null
+            sorted = IntArray(count)
+            val offset = (start + first) % capacity
+            val tail = minOf(count, capacity - offset)
+            intervalsUs.copyInto(sorted, 0, offset, offset + tail)
+            if (tail < count) intervalsUs.copyInto(sorted, tail, 0, count - tail)
+            recentCount = end - recent
         }
-        if (count < MIN_FRAMES || recentCount == 0) return null
+        for (i in count - recentCount until count) recentSum += sorted[i]
         java.util.Arrays.sort(sorted, 0, count)
         return FrameTimeReading(
             frames = count,
