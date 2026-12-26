@@ -67,8 +67,15 @@ internal object WowCacheCleaner {
             letter.equals("C", true) -> File(container.rootDir, ".wine/drive_c")
             else -> error("Cache drive $letter: is not mapped.")
         }.canonicalFile
-        val target = File(root, parts.joinToString("/")).canonicalFile
-        require(target.toPath().startsWith(root.toPath())) { "Cache path escapes mapped drive." }
+        var target = root
+        for (part in parts) {
+            val exact = File(target, part)
+            // Wine resolves Windows paths case-insensitively on the mapped Android directory.
+            val matching = if (exact.exists()) emptyList() else target.listFiles { _, name -> name.equals(part, true) }.orEmpty().toList()
+            require(matching.size <= 1) { "Ambiguous Windows cache directory: $part" }
+            target = (matching.singleOrNull() ?: exact).canonicalFile
+            require(target.toPath().startsWith(root.toPath())) { "Cache path escapes mapped drive." }
+        }
         return target
     }
 

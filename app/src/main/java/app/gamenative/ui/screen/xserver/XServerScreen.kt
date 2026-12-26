@@ -1507,7 +1507,8 @@ fun XServerScreen(
         } else {
             var handled = false
             if (isGamepad) {
-                val winHandler = xServerView?.getxServer()?.winHandler ?: return@keyEvent false
+                val server = xServerView?.getxServer() ?: return@keyEvent false
+                val winHandler = server.winHandler ?: return@keyEvent false
                 if (it.event.action == KeyEvent.ACTION_DOWN) hideAutoShownControlsForController()
                 if (it.event.action == KeyEvent.ACTION_DOWN && it.event.repeatCount == 0 &&
                     ControllerManager.getInstance().noteGamepadButton(it.event.device.id)
@@ -1524,6 +1525,9 @@ fun XServerScreen(
                     // Final fallback to WinHandler passthrough
                     if (!handled) handled = winHandler.onKeyEvent(it.event)
                 }
+                if (handled && container.id == "wow_forever" &&
+                    it.event.action == KeyEvent.ACTION_DOWN && it.event.repeatCount == 0 && !showQuickMenu
+                ) server.noteGamepadCursorActivity()
             }
             if (!handled && isKeyboard) {
                 val isShiftEscPressed = it.event.keyCode == KeyEvent.KEYCODE_ESCAPE &&
@@ -1565,8 +1569,9 @@ fun XServerScreen(
         } else {
             var handled = false
             if (isGamepad && it.event != null) {
-                val winHandler = xServerView?.getxServer()?.winHandler ?: return@motionEvent false
-                ControllerManager.getInstance().noteGamepadActivity(it.event)
+                val server = xServerView?.getxServer() ?: return@motionEvent false
+                val winHandler = server.winHandler ?: return@motionEvent false
+                val activeMotion = ControllerManager.getInstance().noteGamepadActivity(it.event)
                 hideAutoShownControlsForController()
                 val assignedSlot = ControllerManager.getInstance().getSlotForDevice(it.event.device.id)
                 if (assignedSlot > 0) {
@@ -1578,6 +1583,10 @@ fun XServerScreen(
                     // Final fallback to WinHandler passthrough
                     if (!handled) handled = winHandler.onGenericMotionEvent(it.event)
                 }
+                if (handled && activeMotion && container.id == "wow_forever" && !showQuickMenu &&
+                    it.event.actionMasked == MotionEvent.ACTION_MOVE &&
+                    (it.event.isFromSource(InputDevice.SOURCE_JOYSTICK) || it.event.isFromSource(InputDevice.SOURCE_GAMEPAD))
+                ) server.noteGamepadCursorActivity()
             }
             if (PluviaApp.touchpadView?.hasPointerCapture() != true && !PluviaApp.isOverlayPaused) {
                 if ((it.event != null) && (it.event.device != null)) {

@@ -10,6 +10,7 @@ import com.winlator.widget.XServerRendererView;
 public interface XServerRenderer {
     boolean isFullscreen();
     void setCursorVisible(boolean visible);
+    default void refreshGuestCursor() { }
     String getForceFullscreenWMClass();
     void setForceFullscreenWMClass(String wmClass);
     void setUnviewableWMClasses(String... classes);

@@ -411,6 +411,7 @@ class GpuBusyDelta {
 
         val busyDelta = busy - previousBusy
         val totalDelta = total - previousTotal
+        if (busyDelta == 0L && totalDelta == 0L) return null
         if (busyDelta < 0L || totalDelta <= 0L) {
             decreaseStreak++
             if (decreaseStreak >= 2) {

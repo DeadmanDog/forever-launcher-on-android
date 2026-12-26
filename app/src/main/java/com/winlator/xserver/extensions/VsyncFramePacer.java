@@ -28,7 +28,8 @@ final class VsyncFramePacer<T> implements IdlePacer<T> {
     /** Closed because a new pacer took over (releaseAllAndClose), not cancelled with the session (close). */
     private boolean replaced;
     // Phase pacing (experimental): releases held back by the measured delay, still owed to their clients on close.
-    private final PresentPhaseAlign align = new PresentPhaseAlign(PresentPhase.offsetNs());
+    private PresentPhaseAlign align = new PresentPhaseAlign(PresentPhase.offsetNs());
+    private java.util.function.Supplier<long[]> phaseSource;
     private final ArrayDeque<List<T>> deferred = new ArrayDeque<>();
     private long nextPhaseSampleNs;
 
@@ -41,13 +42,16 @@ final class VsyncFramePacer<T> implements IdlePacer<T> {
                 long now = System.nanoTime();
                 if (now >= nextPhaseSampleNs) {
                     nextPhaseSampleNs = now + 250_000_000L;
-                    long[] phase = PresentPhase.sample();   // takes the renderer's lock: outside our monitor
+                    PresentPhase.Sample sample = PresentPhase.sample(); // takes the renderer's lock: outside our monitor
                     if (com.winlator.renderer.FrameTrace.enabled()) PresentPhase.noteSampleCost(System.nanoTime() - now);
-                    if (phase != null && phase.length >= 4) {
+                    if (sample != null) {
                         synchronized (monitor) {
                             // A pacer closed meanwhile must not overwrite the phase of the session that replaced it.
                             if (closed) return;
-                            PresentPhase.publish(align.update(phase[0], phase[1], phase[2], phase[3]));
+                            if (phaseSource != null && phaseSource != sample.source) align = new PresentPhaseAlign();
+                            phaseSource = sample.source;
+                            long[] phase = sample.values;
+                            PresentPhase.publish(sample, align.update(phase[0], phase[1], phase[2], phase[3]));
                         }
                     }
                 }

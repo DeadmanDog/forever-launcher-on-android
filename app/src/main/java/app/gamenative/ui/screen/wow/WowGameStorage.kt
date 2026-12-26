@@ -90,7 +90,7 @@ internal object WowGameStorage {
      */
     suspend fun move(source: File, target: File, onChanged: () -> Unit = {}, onProgress: (Progress) -> Unit) {
         // A move that was killed after the last file left the source: the target is already complete.
-        if (!source.exists() && File(target, ".build.info").isFile) return
+        if (!source.exists() && targetComplete(target)) return
         require(source.isDirectory) { "Source folder is missing: $source" }
         require(source.canonicalFile != target.canonicalFile) { "Source and target are the same folder." }
         require(!target.canonicalPath.startsWith(source.canonicalPath + File.separator) &&
@@ -98,7 +98,7 @@ internal object WowGameStorage {
         target.mkdirs()
         val plan = plan(source, target)
         val free = target.usableSpace
-        if (plan.largest + SPACE_MARGIN_BYTES > free) {
+        if (plan.largest > 0L && plan.largest + SPACE_MARGIN_BYTES > free) {
             throw IOException("NOSPACE:${plan.largest + SPACE_MARGIN_BYTES}:$free")
         }
         var copied = 0L
@@ -196,7 +196,11 @@ internal object WowGameStorage {
     }
 
     /** True when the finished target holds the game, so a journal whose source is gone can be closed and the path switched. */
-    fun targetComplete(target: File): Boolean = File(target, ".build.info").isFile
+    fun targetComplete(target: File): Boolean {
+        val status = WowGameStatus.scan(target)
+        return status.buildInfoValid && status.product == WowClientDownloader.TARGET_PRODUCT &&
+            (status.executable || status.data)
+    }
 
     /** The shared-storage folder the game came from (the picked one, else the default). */
     fun sharedPath(context: Context): File =

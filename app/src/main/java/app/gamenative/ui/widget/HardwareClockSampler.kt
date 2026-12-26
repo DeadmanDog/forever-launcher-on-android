@@ -69,6 +69,8 @@ internal class HardwareClockSampler(
     private fun counterMHz(): Int? {
         val now = readCounters() ?: return counterValue
         val before = counterBefore
+        // The HUD and diagnostics can get the same cached KGSL sample.
+        if (before != null && now.timeNs <= before.timeNs) return counterValue
         counterBefore = now
         counterValue = now.directMhz ?: before?.let { KgslCounters.gpuMHz(it, now) }
         return counterValue

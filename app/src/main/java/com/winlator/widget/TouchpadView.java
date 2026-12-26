@@ -383,6 +383,11 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
                 && !event.isFromSource(InputDevice.SOURCE_MOUSE)) {
             return true; // consume without generating mouse events
         }
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP
+                || (action == MotionEvent.ACTION_MOVE && useWinHandlerMouse())) {
+            xServer.notePointerCursorActivity();
+        }
         if (isStylus) {
             return handleStylusEvent(event);
         } else if (isTouchscreenMode) {
@@ -394,6 +399,9 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
 
     @Override
     public boolean onHoverEvent(MotionEvent event) {
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE) && event.getActionMasked() == MotionEvent.ACTION_HOVER_MOVE) {
+            xServer.notePointerCursorActivity();
+        }
         if (isEventTriggeredByStylus(event)) {
             return handleStylusHoverEvent(event);
         }
@@ -2155,6 +2163,10 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
         boolean handled = false;
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
             int actionButton = event.getActionButton();
+            if (event.getAction() == MotionEvent.ACTION_BUTTON_PRESS ||
+                    (event.getAction() == MotionEvent.ACTION_SCROLL && event.getAxisValue(MotionEvent.AXIS_VSCROLL) != 0f)) {
+                xServer.notePointerCursorActivity();
+            }
             switch (event.getAction()) {
                 case MotionEvent.ACTION_BUTTON_PRESS:
                     if (actionButton == MotionEvent.BUTTON_PRIMARY) {
@@ -2234,6 +2246,7 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
     @Override // android.view.View.OnCapturedPointerListener
     public boolean onCapturedPointer(View view, MotionEvent event) {
         if (event.isFromSource(InputDevice.SOURCE_TOUCHPAD)) {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) xServer.notePointerCursorActivity();
             return handleTouchpadEvent(event);
         }
         if (event.getAction() == MotionEvent.ACTION_MOVE ||

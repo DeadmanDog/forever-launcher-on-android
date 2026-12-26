@@ -143,15 +143,15 @@ internal object WowAppUpdater {
     /** Downloads the APK into the cache (the FileProvider's cache path). Call on IO. */
     fun download(context: Context, release: Release, onProgress: (Float) -> Unit): File {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
         val file = File(dir, "Forever-Launcher-${release.version.removePrefix("v")}.apk")
         val c = open(release.apkUrl)
+        val partial = File.createTempFile("update-", ".part", dir)
         try {
             if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode}")
             val total = c.contentLengthLong.takeIf { it > 0 } ?: release.apkSize
             var done = 0L
             c.inputStream.use { input ->
-                file.outputStream().use { out ->
+                partial.outputStream().use { out ->
                     val buf = ByteArray(256 * 1024)
                     while (true) {
                         val n = input.read(buf); if (n < 0) break
@@ -160,8 +160,16 @@ internal object WowAppUpdater {
                     }
                 }
             }
-            if (release.apkSize > 0 && done != release.apkSize) throw IOException("incomplete download")
-        } finally { c.disconnect() }
+            if ((release.apkSize > 0 && done != release.apkSize) || (total > 0 && done != total)) {
+                throw IOException("Incomplete APK download")
+            }
+            if (!partial.renameTo(file)) throw IOException("Unable to publish the downloaded APK")
+            dir.listFiles()?.filter { it != file && it.name.startsWith("Forever-Launcher-") && it.extension == "apk" }
+                ?.forEach { it.delete() }
+        } finally {
+            c.disconnect()
+            partial.delete()
+        }
         return file
     }
 

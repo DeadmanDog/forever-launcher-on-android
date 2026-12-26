@@ -28,7 +28,7 @@ internal object WowLaunchProgress {
     /** A milestone was reached: the bar is at least [floor] and may ease up to [cap] over roughly [tauMs]. */
     @Synchronized
     fun reach(floor: Float, cap: Float, tauMs: Long) {
-        if (!active) begin()
+        if (!active) return
         val now = displayAt(SystemClock.elapsedRealtime())
         val f = maxOf(floor, now)
         phase = Phase(f, maxOf(cap, f + 0.01f), tauMs.toFloat(), SystemClock.elapsedRealtime())

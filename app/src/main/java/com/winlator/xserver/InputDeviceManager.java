@@ -126,22 +126,6 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
         }
     }
 
-    private void sendEvent(Window window, Bitmask eventMask, Event event) {
-        Window grabWindow = xServer.grabManager.getWindow();
-        if (grabWindow != null && grabWindow.attributes.isEnabled()) {
-            EventListener eventListener = xServer.grabManager.getEventListener();
-            if (xServer.grabManager.isOwnerEvents() && window != null) {
-                window.sendEvent(eventMask, event, eventListener.client);
-            }
-            else if (eventListener.isInterestedIn(eventMask)) {
-                eventListener.sendEvent(event);
-            }
-        }
-        else if (window != null && window.attributes.isEnabled()) {
-            window.sendEvent(eventMask, event);
-        }
-    }
-
     public void sendEnterLeaveNotify(Window windowA, Window windowB, PointerWindowEvent.Mode mode) {
         if (windowA == windowB) return;
         short x = xServer.pointer.getX();
@@ -240,7 +224,7 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
         short x = xServer.pointer.getX();
         short y = xServer.pointer.getY();
         short[] localPoint = eventWindow.rootPointToLocal(x, y);
-        Window child = eventWindow.isAncestorOf(pointWindow) ? pointWindow : null;
+        Window child = pointerChildOf(eventWindow);
         return press
             ? new ButtonPress(button.code(), xServer.windowManager.rootWindow, eventWindow, child, x, y, localPoint[0], localPoint[1], state)
             : new ButtonRelease(button.code(), xServer.windowManager.rootWindow, eventWindow, child, x, y, localPoint[0], localPoint[1], state);
@@ -251,15 +235,35 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
         updatePointWindow();
         Bitmask eventMask = createPointerEventMask();
         Window grabWindow = xServer.grabManager.getWindow();
-        Window window = grabWindow == null || xServer.grabManager.isOwnerEvents() ? pointWindow.getAncestorWithEventMask(eventMask) : null;
+        boolean grabbed = grabWindow != null && grabWindow.attributes.isEnabled();
+        boolean ownerEvents = grabbed && xServer.grabManager.isOwnerEvents();
+        Window window = !grabbed || ownerEvents ? pointWindow.getAncestorWithEventMask(eventMask) : null;
 
-        if (grabWindow != null || window != null) {
-            Window eventWindow = window != null ? window : grabWindow;
-            short[] localPoint = eventWindow.rootPointToLocal(x, y);
-
-            Window child = eventWindow.isAncestorOf(pointWindow) ? pointWindow : null;
-            sendEvent(window, eventMask, new MotionNotify(false, xServer.windowManager.rootWindow, eventWindow, child, x, y, localPoint[0], localPoint[1], getKeyButMask()));
+        if (grabbed) {
+            EventListener listener = xServer.grabManager.getEventListener();
+            if (ownerEvents && window != null && window.attributes.isEnabled()
+                    && window.hasEventListenerFor(eventMask, listener.client)) {
+                window.sendEvent(eventMask, motionEvent(window, x, y), listener.client);
+            } else if (listener.isInterestedIn(eventMask)) {
+                listener.sendEvent(motionEvent(grabWindow, x, y));
+            }
+        } else if (window != null && window.attributes.isEnabled()) {
+            window.sendEvent(eventMask, motionEvent(window, x, y));
         }
+    }
+
+    private MotionNotify motionEvent(Window window, short x, short y) {
+        short[] local = window.rootPointToLocal(x, y);
+        return new MotionNotify(false, xServer.windowManager.rootWindow, window, pointerChildOf(window),
+                x, y, local[0], local[1], getKeyButMask());
+    }
+
+    private Window pointerChildOf(Window window) {
+        // X11's event child is the direct descendant of the event window on the path to the pointer.
+        for (Window child = pointWindow; child != null && child != window; child = child.getParent()) {
+            if (child.getParent() == window) return child;
+        }
+        return null;
     }
 
     @Override
@@ -283,7 +287,7 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
         if (focusedWindow.isAncestorOf(pointWindow)) {
             eventWindow = pointWindow.getAncestorWithEventId(Event.KEY_PRESS, focusedWindow);
             // No listener between the pointer window and the focus (or a do-not-propagate mask): the focus window itself.
-            if (eventWindow != null) child = eventWindow.isAncestorOf(pointWindow) ? pointWindow : null;
+            if (eventWindow != null) child = pointerChildOf(eventWindow);
         }
         if (eventWindow == null) {
             if (!focusedWindow.hasEventListenerFor(Event.KEY_PRESS)) return;
@@ -332,7 +336,7 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
         if (focusedWindow.isAncestorOf(pointWindow)) {
             eventWindow = pointWindow.getAncestorWithEventId(Event.KEY_RELEASE, focusedWindow);
             // No listener between the pointer window and the focus (or a do-not-propagate mask): the focus window itself.
-            if (eventWindow != null) child = eventWindow.isAncestorOf(pointWindow) ? pointWindow : null;
+            if (eventWindow != null) child = pointerChildOf(eventWindow);
         }
         if (eventWindow == null) {
             if (!focusedWindow.hasEventListenerFor(Event.KEY_RELEASE)) return;

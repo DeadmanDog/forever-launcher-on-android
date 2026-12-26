@@ -17,6 +17,8 @@ public class Keyboard {
     private final Bitmask modifiersMask = new Bitmask();
     private final XKeycode[] keycodeMap = createKeycodeMap();
     private final ArraySet<Byte> pressedKeys = new ArraySet<>();
+    private final ArraySet<Byte> virtualShiftedKeys = new ArraySet<>();
+    private boolean virtualShiftOwned;
     private final ArrayList<OnKeyboardListener> onKeyboardListeners = new ArrayList<>();
     private final XServer xServer;
 
@@ -47,6 +49,8 @@ public class Keyboard {
      * 1.2.3: through XServer.injectKeyRelease (input lock).
      */
     public void releaseAllKeys() {
+        virtualShiftedKeys.clear();
+        virtualShiftOwned = false;
         for (Byte key : new java.util.ArrayList<>(pressedKeys)) {
             XKeycode xKeycode = keycodeById(key);
             if (xKeycode != null) xServer.injectKeyRelease(xKeycode);
@@ -85,20 +89,35 @@ public class Keyboard {
         boolean wasPressed = pressedKeys.contains(keycode);
         triggerOnKeyPress(keycode, keysym, shiftedKeysym, autoRepeat);
         pressedKeys.add(keycode);
-        // Caps Lock is a lock: LockMask flips on each new press and stays after the release (X11; Wine's update_lock_state
-        // turns Windows' CapsLock back off whenever an event's state disagrees with it).
-        if (keycode == XKeycode.KEY_CAPS_LOCK.getId()) {
+        // X11 lock modifiers toggle on the first press and stay set through release.
+        if (isLockKey(keycode)) {
             if (!wasPressed) modifiersMask.set(getModifierFlag(keycode), !modifiersMask.isSet(getModifierFlag(keycode)));
         }
         else if (isModifier(keycode)) modifiersMask.set(getModifierFlag(keycode));
     }
 
     public void setKeyRelease(byte keycode) {
-        if (pressedKeys.contains(keycode)) {
-            pressedKeys.remove(keycode);
-            if (isModifier(keycode) && keycode != XKeycode.KEY_CAPS_LOCK.getId()) modifiersMask.unset(getModifierFlag(keycode));
+        if (!pressedKeys.remove(keycode)) return;
+        try {
+            // KeyRelease reports the modifier state immediately before the key was released.
             triggerOnKeyRelease(keycode);
+        } finally {
+            if (isModifier(keycode) && !isLockKey(keycode)) {
+                int flag = getModifierFlag(keycode);
+                boolean stillHeld = false;
+                for (int i = 0; i < pressedKeys.size(); i++) {
+                    if (getModifierFlag(pressedKeys.valueAt(i)) == flag) {
+                        stillHeld = true;
+                        break;
+                    }
+                }
+                if (!stillHeld) modifiersMask.unset(flag);
+            }
         }
+    }
+
+    private static boolean isLockKey(byte keycode) {
+        return keycode == XKeycode.KEY_CAPS_LOCK.getId() || keycode == XKeycode.KEY_NUM_LOCK.getId();
     }
 
     public void addOnKeyboardListener(OnKeyboardListener onKeyboardListener) {
@@ -143,14 +162,23 @@ public class Keyboard {
 
             if (action == KeyEvent.ACTION_DOWN) {
                 boolean shiftPressed = event.isShiftPressed() || keyCode == KeyEvent.KEYCODE_AT || keyCode == KeyEvent.KEYCODE_STAR || keyCode == KeyEvent.KEYCODE_POUND || keyCode == KeyEvent.KEYCODE_PLUS;
-                if (shiftPressed) xServer.injectKeyPress(XKeycode.KEY_SHIFT_L);
+                if (shiftPressed && getModifierFlag(xKeycode.getId()) != getModifierFlag(XKeycode.KEY_SHIFT_L.getId())) {
+                    virtualShiftedKeys.add(xKeycode.getId());
+                    if (!modifiersMask.isSet(getModifierFlag(XKeycode.KEY_SHIFT_L.getId()))) {
+                        xServer.injectKeyPress(XKeycode.KEY_SHIFT_L, 0, false);
+                        virtualShiftOwned = true;
+                    }
+                }
                 // A control character (Tab '\t', Enter '\n', ...) is no keysym: passing it re-mapped the key (Tab became keysym 0x09).
                 int unicodeChar = event.getUnicodeChar();
                 xServer.injectKeyPress(xKeycode, unicodeChar >= 0x20 && unicodeChar != 0x7f ? unicodeChar : 0);
             }
             else if (action == KeyEvent.ACTION_UP) {
-                xServer.injectKeyRelease(XKeycode.KEY_SHIFT_L);
                 xServer.injectKeyRelease(xKeycode);
+                if (virtualShiftedKeys.remove(xKeycode.getId()) && virtualShiftedKeys.isEmpty() && virtualShiftOwned) {
+                    virtualShiftOwned = false;
+                    xServer.injectKeyRelease(XKeycode.KEY_SHIFT_L);
+                }
             }
         }
         return true;

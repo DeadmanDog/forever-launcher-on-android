@@ -89,7 +89,7 @@ public class EnvVars implements Iterable<String> {
         StringBuilder sb = new StringBuilder(s.length());
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if (c == '\\' && i + 1 < s.length()) {
+            if (c == '\\' && i + 1 < s.length() && (s.charAt(i + 1) == '\\' || s.charAt(i + 1) == ' ')) {
                 sb.append(s.charAt(++i));
             } else {
                 sb.append(c);

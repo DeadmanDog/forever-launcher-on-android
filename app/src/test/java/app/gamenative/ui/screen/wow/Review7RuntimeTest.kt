@@ -48,9 +48,9 @@ class Review7RuntimeTest {
         assertEquals(30, WowRuntimeTuning.live(apiOwned = true, requested = 0, apiLimit = 30).inForce)
         // The app limiter owns pacing: the request itself.
         assertEquals(45, WowRuntimeTuning.live(apiOwned = false, requested = 45, apiLimit = 0).inForce)
-        // What the renderer was told before 1.2.0 in the first two cases (the request, the saved value): not the limit in force.
+        // Surface creation uses the same limit as the live update.
         val typed = Container("wow_forever").apply { putExtra(WowVkd3dComponents.API_KEY, WowVkd3dComponents.DX12); envVars = "VKD3D_FRAME_RATE=30" }
-        assertEquals(30, WowRuntimeTuning.surfaceTarget(typed, 20))
+        assertEquals(20, WowRuntimeTuning.surfaceTarget(typed, 20))
         assertEquals(90, WowRuntimeTuning.surfaceTarget(Container("wow_forever"), 90))
     }
 

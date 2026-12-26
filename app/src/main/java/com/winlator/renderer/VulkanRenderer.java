@@ -350,7 +350,7 @@ public class VulkanRenderer implements WindowManager.OnWindowModificationListene
                             pendingEffectMask, pendingBrightness, pendingContrast, pendingGamma);
                         applySchedulingHints();
                         updateTransform();
-                        nativeSetCursorVisible(nativeHandle, cursorVisible);
+                        nativeSetCursorVisible(nativeHandle, mayDrawGuestCursor());
                         if (nativeMode && !effectsRequireCompositor) {
                             // Checked again on the UI thread, at the start and where native scanout is switched on.
                             final long epoch = scanoutEpoch.get();
@@ -719,7 +719,7 @@ public class VulkanRenderer implements WindowManager.OnWindowModificationListene
     private void sendCursorToNative(Cursor cursor) {
         if (nativeHandle == 0) return;
         Drawable cd; short hotX = 0, hotY = 0;
-        boolean effVis = cursorVisible;
+        boolean effVis = mayDrawGuestCursor();
         if (cursor != null) {
             if (!cursor.isVisible()) effVis = false;
             cd = cursor.cursorImage; hotX = (short)cursor.hotSpotX; hotY = (short)cursor.hotSpotY;
@@ -990,14 +990,20 @@ public class VulkanRenderer implements WindowManager.OnWindowModificationListene
         }
     }
 
-    public void setCursorVisible(boolean visible) {
-        cursorVisible = visible;
+    private boolean mayDrawGuestCursor() {
+        return cursorVisible && !xServer.isGamepadCursorHidden();
+    }
+
+    @Override public void setCursorVisible(boolean visible) {
         synchronized (lock) {
-            if (nativeHandle != 0) {
-                nativeSetCursorVisible(nativeHandle, visible);
-                if (visible) sendCursorToNative(lastCursor);
-                else if (nativeMode) nativeScanoutSetCursorVisible(nativeHandle, false);
-            }
+            cursorVisible = visible;
+            if (!disposed) sendCursorToNative(lastCursor);
+        }
+    }
+
+    @Override public void refreshGuestCursor() {
+        synchronized (lock) {
+            if (!disposed) sendCursorToNative(lastCursor);
         }
     }
 

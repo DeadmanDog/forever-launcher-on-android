@@ -42,7 +42,8 @@ public class XServer {
     private boolean isGrabbed = false;
     private XClient grabbingClient = null;
     private SHMSegmentManager shmSegmentManager;
-    private XServerRenderer renderer;
+    private volatile XServerRenderer renderer;
+    private final GamepadCursorMode gamepadCursor = new GamepadCursorMode();
     private WinHandler winHandler;
     private final EnumMap<Lockable, ReentrantLock> locks = new EnumMap<>(Lockable.class);
     private volatile boolean relativeMouseMovement = false;
@@ -86,6 +87,23 @@ public class XServer {
 
     public void setRenderer(XServerRenderer renderer) {
         this.renderer = renderer;
+    }
+
+    public boolean isGamepadCursorHidden() {
+        return gamepadCursor.isHidden();
+    }
+
+    public void noteGamepadCursorActivity() {
+        if (gamepadCursor.onGamepad(android.os.SystemClock.uptimeMillis())) refreshGuestCursor();
+    }
+
+    public void notePointerCursorActivity() {
+        if (gamepadCursor.onPointer(android.os.SystemClock.uptimeMillis())) refreshGuestCursor();
+    }
+
+    private void refreshGuestCursor() {
+        XServerRenderer current = renderer;
+        if (current != null) current.refreshGuestCursor();
     }
 
     public void setRenderingEnabled(boolean enabled) {
@@ -164,14 +182,20 @@ public class XServer {
     }
 
     public void injectPointerMove(int x, int y) {
-
+        notePointerCursorActivity();
         try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+            Rect bounds = grabManager.getConfinementBounds();
+            if (bounds != null && bounds.intersect(0, 0, screenInfo.width, screenInfo.height)) {
+                x = Mathf.clamp(x, bounds.left, bounds.right - 1);
+                y = Mathf.clamp(y, bounds.top, bounds.bottom - 1);
+            }
             pointer.setPosition(x, y);
         }
     }
 
     public void injectPointerMoveDelta(int dx, int dy) {
         if (dx == 0 && dy == 0) return;
+        notePointerCursorActivity();
 
         WinHandler handler = winHandler;
         if (relativeMouseMovement && handler != null) {
@@ -235,7 +259,9 @@ public class XServer {
     }
 
     public void injectPointerButtonPress(Pointer.Button buttonCode) {
+        notePointerCursorActivity();
         try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+            if (pointer.isButtonPressed(buttonCode)) return;
             pointer.setButton(buttonCode, true);
 
             XInput2Extension xi = getExtension(XInput2Extension.MAJOR_OPCODE);
@@ -246,6 +272,7 @@ public class XServer {
 
     public void injectPointerButtonRelease(Pointer.Button buttonCode) {
         try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+            if (!pointer.isButtonPressed(buttonCode)) return;
             pointer.setButton(buttonCode, false);
 
             XInput2Extension xi = getExtension(XInput2Extension.MAJOR_OPCODE);
@@ -283,6 +310,21 @@ public class XServer {
     public int setClipboardText(String text) {
         try (XLock lock = lock(Lockable.WINDOW_MANAGER)) {
             return selectionManager.setServerText(Atom.internAtom("CLIPBOARD"), text, 0);
+        }
+    }
+
+    /** Send Ctrl+V without releasing physical keys that were already held. */
+    public void injectPasteShortcut() {
+        try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+            byte ctrl = XKeycode.KEY_CTRL_L.getId();
+            byte v = XKeycode.KEY_V.getId();
+            boolean addCtrl = !keyboard.getModifiersMask().isSet(Keyboard.getModifierFlag(ctrl));
+            boolean addV = !keyboard.getPressedKeys().contains(v);
+            if (addCtrl) keyboard.setKeyPress(ctrl, 0, false);
+            try {
+                try { keyboard.setKeyPress(v, 0, false); }
+                finally { if (addV) keyboard.setKeyRelease(v); }
+            } finally { if (addCtrl) keyboard.setKeyRelease(ctrl); }
         }
     }
 

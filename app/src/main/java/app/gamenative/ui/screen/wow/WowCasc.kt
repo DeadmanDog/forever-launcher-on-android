@@ -205,15 +205,37 @@ internal object WowCasc {
         private fun readIndex(b: Int, f: File) {
             if (!f.isFile) throw java.io.IOException("Committed WoW data index is missing: ${f.name}")
             val d = f.readBytes()
+            if (d.size < 0x28) throw java.io.IOException("Committed WoW data index is truncated: ${f.name}")
             val bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN)
             val es = bb.getInt(0x20)
+            if (es !in 0..d.size - 0x28 || es % 18 != 0)
+                throw java.io.IOException("Invalid entry table in committed WoW data index: ${f.name}")
             var i = 0x28
             while (i + 18 <= 0x28 + es) {
                 addExisting(b, d, i, be40(d, i + 9), bb.getInt(i + 14))
                 i += 18
             }
             // Update journal: 512-byte pages from the next 4 KiB boundary, 21 records of 24 bytes each.
-            class Alloc(val key: ByteArray, val loc: Long, val size: Int) { var written = 0L }
+            class Alloc(val key: ByteArray, val loc: Long, val size: Int) {
+                private val writes = ArrayList<LongRange>(1)
+
+                fun write(start: Long, length: Int) {
+                    if (length > 0 && start >= loc && start + length <= loc + size) {
+                        writes += start until start + length
+                    }
+                }
+
+                fun complete(): Boolean {
+                    if (size <= 0 || writes.isEmpty()) return false
+                    writes.sortBy { it.first }
+                    var end = loc
+                    for (write in writes) {
+                        if (write.first > end) return false
+                        end = maxOf(end, write.last + 1)
+                    }
+                    return end == loc + size
+                }
+            }
             val allocs = LinkedHashMap<String, Alloc>()
             var page = ((0x28 + es) + 0xFFF) and 0xFFF.inv()
             while (page + 0x200 <= d.size) {
@@ -227,12 +249,12 @@ internal object WowCasc {
                     when (d[o + 22].toInt()) {
                         1 -> addExisting(b, key, 0, loc, size)
                         2 -> allocs[id] = Alloc(key, loc, size)
-                        6 -> allocs[id]?.let { a -> if (loc >= a.loc && loc < a.loc + a.size) a.written += size }
+                        6 -> allocs[id]?.write(loc, size)
                     }
                 }
                 page += 0x200
             }
-            for (a in allocs.values) if (a.written >= a.size) addExisting(b, a.key, 0, a.loc, a.size)
+            for (a in allocs.values) if (a.complete()) addExisting(b, a.key, 0, a.loc, a.size)
         }
 
         private fun crossKey(n: Int, i: Int): ByteArray {

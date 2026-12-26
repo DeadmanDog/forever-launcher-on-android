@@ -451,11 +451,9 @@ internal object WowRuntimeTuning {
         return "${if (dx12) "VKD3D" else "DXVK"}: ${value.ifBlank { "OFF" }} ($owner)"
     }
     fun surfaceTarget(container: Container, requested: Int): Int {
-        val saved = EnvVars(container.envVars)
-        val value = if (WowVkd3dComponents.api(container) == WowVkd3dComponents.DX12) {
-            if (saved.has("VKD3D_FRAME_RATE")) saved.get("VKD3D_FRAME_RATE") else null
-        } else configFrameRate(saved.get("DXVK_CONFIG"), readsDxvkFrameRateAlias(container)) ?: saved.get("DXVK_FRAME_RATE").takeIf { saved.has("DXVK_FRAME_RATE") }
-        return if (value == null) requested else value.toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..1000.0 }?.toInt() ?: 0
+        val dx12 = WowVkd3dComponents.api(container) == WowVkd3dComponents.DX12
+        val apiLimit = apiLimitIn(EnvVars(container.envVars), dx12, readsDxvkFrameRateAlias(container))
+        return live(apiOwned = true, requested = requested, apiLimit = apiLimit).inForce
     }
 
     /** The frame limit DXVK/VKD3D were started with in this launch (0 = none, or the app limiter owns pacing). Set by [apply]. */

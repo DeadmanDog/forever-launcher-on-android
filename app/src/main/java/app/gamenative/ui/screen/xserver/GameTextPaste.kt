@@ -1,6 +1,5 @@
 package app.gamenative.ui.screen.xserver
 
-import com.winlator.xserver.XKeycode
 import com.winlator.xserver.XServer
 import java.io.InputStream
 
@@ -52,13 +51,7 @@ object GameTextPaste {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000
         while (xServer.selectionManager.servedGeneration < generation && System.nanoTime() < deadline) Thread.sleep(20)
         val read = xServer.selectionManager.servedGeneration >= generation
-        xServer.injectKeyPress(XKeycode.KEY_CTRL_L, 0, false)
-        try {
-            try { xServer.injectKeyPress(XKeycode.KEY_V, 0, false) }
-            finally { xServer.injectKeyRelease(XKeycode.KEY_V) }
-        } finally {
-            xServer.injectKeyRelease(XKeycode.KEY_CTRL_L)
-        }
+        xServer.injectPasteShortcut()
         return read
     }
 }

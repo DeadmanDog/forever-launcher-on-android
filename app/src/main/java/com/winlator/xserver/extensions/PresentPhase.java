@@ -14,8 +14,12 @@ public final class PresentPhase {
     private static volatile long offsetNs;
 
     /** {window number, mean ns, concentration 0..1000, refresh ns} of the latest measured window, or null. */
-    public static void setSource(Supplier<long[]> value) { source = value; }
-    public static void setEnabled(boolean value) {
+    public static synchronized void setSource(Supplier<long[]> value) {
+        if (source == value) return;
+        offsetNs = 0;
+        source = value;
+    }
+    public static synchronized void setEnabled(boolean value) {
         enabled = value;
         if (!value) offsetNs = 0;
     }
@@ -23,7 +27,11 @@ public final class PresentPhase {
     /** The release delay in force (0 when off), for the diagnostics. */
     public static long offsetNs() { return offsetNs; }
 
-    static void publish(long value) { offsetNs = enabled ? value : 0; }
+    static synchronized void publish(long value) { offsetNs = enabled ? value : 0; }
+
+    static synchronized void publish(Sample sample, long value) {
+        if (sample.source == source) publish(value);
+    }
 
     // How close releases came to their target and what a phase sample cost, since the previous take (diagnostics). One short lock
     // keeps count, sum and maximum of the same period together (about 60 updates a second, a take once a second).
@@ -54,8 +62,20 @@ public final class PresentPhase {
         }
         return count + "," + (count > 0 ? sum / count : 0) + "," + max + "," + sample;
     }
-    static long[] sample() {
+    static final class Sample {
+        final Supplier<long[]> source;
+        final long[] values;
+
+        Sample(Supplier<long[]> source, long[] values) {
+            this.source = source;
+            this.values = values;
+        }
+    }
+
+    static Sample sample() {
         Supplier<long[]> s = source;
-        return s != null ? s.get() : null;
+        if (s == null) return null;
+        long[] values = s.get();
+        return values != null && values.length >= 4 ? new Sample(s, values) : null;
     }
 }

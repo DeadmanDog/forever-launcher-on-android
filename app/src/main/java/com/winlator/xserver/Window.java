@@ -249,6 +249,13 @@ public class Window extends XResource {
         return false;
     }
 
+    public boolean hasEventListenerFor(Bitmask mask, XClient client) {
+        for (EventListener listener : eventListeners) {
+            if (listener.client == client && listener.isInterestedIn(mask)) return true;
+        }
+        return false;
+    }
+
     public boolean hasEventListenerFor(int eventId, XClient client) {
         for (EventListener eventListener : eventListeners) {
             if (eventListener.client == client && eventListener.isInterestedIn(eventId)) return true;

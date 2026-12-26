@@ -142,6 +142,9 @@ final class VsyncPacingCore<T> {
     static double snap(double perVsync) {
         for (int k = 1; k <= 4; k++) {
             if (Math.abs(perVsync - k) <= 0.02 * k) return k;
+        }
+        // Low targets on fast panels can also be whole divisors: 24 on 120 Hz and 24 on 144 Hz.
+        for (int k = 1; k <= 8; k++) {
             if (Math.abs(perVsync - 1.0 / k) <= 0.02 / k) return 1.0 / k;
         }
         return perVsync;
@@ -188,7 +191,16 @@ final class VsyncPacingCore<T> {
         if (deltaCount < PERIOD_SAMPLES) deltaCount++;
         // Each delta is first taken as whole refreshes of the smallest one (a missed callback spans two or three), then the median.
         long min = Long.MAX_VALUE;
-        for (int i = 0; i < deltaCount; i++) min = Math.min(min, deltas[i]);
+        long second = Long.MAX_VALUE;
+        for (int i = 0; i < deltaCount; i++) {
+            long sample = deltas[i];
+            if (sample < min) {
+                second = min;
+                min = sample;
+            } else if (sample < second) second = sample;
+        }
+        // One unusually short callback must not turn every normal delta into two or three refreshes.
+        if (deltaCount >= 3 && second - min > min / 4) min = second;
         for (int i = 0; i < deltaCount; i++) sorted[i] = deltas[i] / Math.max(1, Math.round((double) deltas[i] / min));
         java.util.Arrays.sort(sorted, 0, deltaCount);
         periodNs = deltaCount % 2 == 1 ? sorted[deltaCount / 2] : (sorted[deltaCount / 2 - 1] + sorted[deltaCount / 2]) / 2;

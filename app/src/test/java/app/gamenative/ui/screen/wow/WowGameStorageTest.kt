@@ -60,9 +60,13 @@ class WowGameStorageResumeTest {
     @get:Rule val temp = TemporaryFolder()
 
     @Test fun finishedTargetWithoutSourceIsAcceptedAsDone() = runBlocking {
-        val target = File(temp.root, "dst").also { it.mkdirs(); File(it, ".build.info").writeText("x") }
+        val target = File(temp.root, "dst").apply {
+            mkdirs()
+            File(this, ".build.info").writeText("Active!DEC:1|Product!STRING:0\n1|wowf\n")
+            File(this, "Data/data/data.000").apply { parentFile.mkdirs(); writeText("game data") }
+        }
         WowGameStorage.move(File(temp.root, "gone"), target) { }
-        assertTrue(File(target, ".build.info").isFile)
+        assertTrue(WowGameStorage.targetComplete(target))
     }
 
     @Test fun halfMovedFolderIsResumedAndCompleted() = runBlocking {

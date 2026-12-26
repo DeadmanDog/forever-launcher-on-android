@@ -133,10 +133,10 @@ internal object WowLaunchEnvironment {
     private val bundledVegas = Regex("""Vegas-(?:2\.7\.3|3\.1\.1)-wow-arm64-(?:async|hybrid)-gamenative-r(\d+)-(\d+)""")
 
     internal fun isBundledProton(id: String): Boolean = bundledProton.matchEntire(id)?.destructured
-        ?.let { (build, code) -> build == code && build.toInt() >= 7 } ?: false
+        ?.let { (build, code) -> build == code && (build.toIntOrNull() ?: 0) >= 7 } ?: false
 
     internal fun isBundledVegas(version: String): Boolean = bundledVegas.matchEntire(version)?.destructured
-        ?.let { (build, code) -> build == code && build.toInt() >= 6 } ?: false
+        ?.let { (build, code) -> build == code && (build.toIntOrNull() ?: 0) >= 6 } ?: false
 
     internal const val WINEGSTREAMER_OFF = "winegstreamer=d"
 

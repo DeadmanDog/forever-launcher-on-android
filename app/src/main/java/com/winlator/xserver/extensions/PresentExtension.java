@@ -105,7 +105,11 @@ public class PresentExtension implements Extension {
      * 1.2.19: told every background/foreground switch (it must only queue work). The driver's Balanced GPU mode has to know the
      * background rate: with the foreground limit it took the 15 FPS frames for a scene too slow to count.
      */
-    public void setBackgroundListener(java.util.function.Consumer<Boolean> listener) { backgroundListener = listener; }
+    public synchronized void setBackgroundListener(java.util.function.Consumer<Boolean> listener) {
+        backgroundListener = listener;
+        // A newly attached driver listener starts with the foreground rate.
+        if (listener != null && background) listener.accept(true);
+    }
 
     /**
      * Frames per second while the app is in the background: nobody sees them, but the game kept rendering at the full limit

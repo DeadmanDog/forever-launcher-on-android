@@ -35,7 +35,7 @@ class WowGameStatusTest {
             assertTrue(name, status.buildInfo); assertFalse(name, status.buildInfoValid); assertFalse(name, status.wrongGame)
         }
         val root = game("wowf"); File(root, ".build.info").apply { delete(); mkdir() }
-        WowGameStatus.scan(root).let { assertTrue(it.buildInfo); assertFalse(it.buildInfoValid) }
+        WowGameStatus.scan(root).let { assertFalse(it.buildInfo); assertFalse(it.buildInfoValid) }
     }
     @Test fun readableBuildInfoIsValidForEitherProduct() {
         assertTrue(WowGameStatus.scan(game("wowf")).buildInfoValid)

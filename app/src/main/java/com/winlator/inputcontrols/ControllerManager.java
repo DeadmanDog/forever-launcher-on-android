@@ -428,8 +428,10 @@ public class ControllerManager {
         sessionUsedExternalController = false;
     }
 
-    public void noteGamepadActivity(MotionEvent event) {
-        if (isRealGamepadMotion(event)) markActive(event.getDeviceId());
+    public boolean noteGamepadActivity(MotionEvent event) {
+        if (!isRealGamepadMotion(event)) return false;
+        markActive(event.getDeviceId());
+        return true;
     }
 
     public boolean noteGamepadButton(int deviceId) {

@@ -37,7 +37,11 @@ internal object GameGpuMemory {
         var sum = 0L
         var any = false
         File(procRoot, "$pid/maps").forEachLine { line ->
-            if (!line.contains("kgsl")) return@forEachLine
+            val device = "/dev/kgsl-3d0"
+            val path = line.indexOf(device)
+            val endOfPath = path + device.length
+            if (path <= 0 || !line[path - 1].isWhitespace() ||
+                (endOfPath < line.length && !line[endOfPath].isWhitespace())) return@forEachLine
             val range = line.substringBefore(' ')
             val start = range.substringBefore('-').toLongOrNull(16) ?: return@forEachLine
             val end = range.substringAfter('-').toLongOrNull(16) ?: return@forEachLine
@@ -87,7 +91,7 @@ internal object GameGpuMemory {
     @Synchronized
     fun bytes(): Long? {
         driverBytes()?.let { return it }
-        kgslBytes()?.let { return it }
+        kgslBytes()?.takeIf { it > 0L }?.let { return it }
         val now = mappedClock()
         if (mappedAt == Long.MIN_VALUE || now - mappedAt >= 5_000L) {
             mapped = mappedBytes(ownPids())?.takeIf { it > 0 }

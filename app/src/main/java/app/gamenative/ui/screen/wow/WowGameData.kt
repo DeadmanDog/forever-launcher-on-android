@@ -24,8 +24,12 @@ internal object WowGameData {
     fun downloaded(gameRoot: File): Long =
         File(gameRoot, "Data/data").listFiles { file -> file.isFile && dataFile.matches(file.name) }?.sumOf { it.length() } ?: 0L
 
-    private fun cacheKey(gameRoot: File, locale: String): String? =
-        WowClientDownloader.readBuildInfo(File(gameRoot, ".build.info"))?.get("Build Key")?.takeIf { it.isNotBlank() }?.let { "gamedata_total2_${it}_$locale" }
+    private fun cacheKey(gameRoot: File, locale: String): String? {
+        val row = WowClientDownloader.readBuildInfo(File(gameRoot, ".build.info")) ?: return null
+        val key = row["Build Key"]?.takeIf { it.isNotBlank() } ?: return null
+        val region = WowClientDownloader.clientRegion(row["Branch"])
+        return "gamedata_total3_${key}_${region}_$locale"
+    }
 
     /** The language the next launch plays in: the one chosen in Settings, else Config.wtf's (the launch writes the choice there). */
     internal fun locale(context: Context, gameRoot: File): String =

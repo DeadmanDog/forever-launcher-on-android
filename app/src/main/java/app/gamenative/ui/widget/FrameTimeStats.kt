@@ -46,13 +46,15 @@ class FrameTimeStats(
 
     /** Null until [MIN_FRAMES] frames of the window exist, or while no frame arrived during the last [PAUSE_NS]. */
     fun reading(nowNs: Long): FrameTimeReading? {
-        interestUntilNs = nowNs + INTEREST_NS
         // Only the copy of the window happens under the lock: record() runs on the present path and must never wait for a sort.
         val sorted: IntArray
         val count: Int
         var recentSum = 0L
         val recentCount: Int
         synchronized(this) {
+            // There are no frame timestamps between the expired subscription and this reading.
+            if (onDemand && nowNs > interestUntilNs) last = 0L
+            interestUntilNs = maxOf(interestUntilNs, nowNs + INTEREST_NS)
             // Find the requested slice in timestamp order. Do not copy or scan expired ring entries.
             val start = (head - size + capacity) % capacity
             fun boundary(value: Long, inclusive: Boolean): Int {

@@ -101,7 +101,16 @@ public final class PresentIdleHolds {
         synchronized (this) {
             tokens = holds.keySet().toArray(new Long[0]);
         }
-        for (long token : tokens) release(token);
+        RuntimeException failure = null;
+        for (long token : tokens) {
+            try {
+                release(token);
+            } catch (RuntimeException error) {
+                if (failure == null) failure = error;
+                else if (error != failure) failure.addSuppressed(error);
+            }
+        }
+        if (failure != null) throw failure;
     }
 
     public synchronized int size() { return holds.size(); }

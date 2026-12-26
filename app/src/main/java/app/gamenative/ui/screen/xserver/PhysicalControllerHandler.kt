@@ -374,7 +374,8 @@ class PhysicalControllerHandler(
             } else {
                 1f
             }
-            mouseMoveContributions[MouseMoveSource(sourceDeviceId, sourceKeyCode, binding)] = contribution
+            val mouseSource = MouseMoveSource(sourceDeviceId, sourceKeyCode, binding)
+            if (mouseMoveContributions.put(mouseSource, contribution) == null) xServer?.notePointerCursorActivity()
             createMouseMoveTimer()
         } else {
             mouseMoveContributions.keys.removeAll { source ->

@@ -55,8 +55,8 @@ internal object WowGameConfig {
         // An install upgraded from the Classic beta keeps the player's settings; the beta's portal, agent and caches stay behind.
         val betaConfig = File(root, "${WowClientDownloader.LEGACY_FLAVOR_DIR}/WTF/Config.wtf")
         if (!configWtf.exists() && betaConfig.isFile) {
-            val left = listOf("SET portal ", "SET agentUID ", "SET CACHE-")
-            val carried = betaConfig.readLines().filter { line -> left.none { line.trimStart().startsWith(it, ignoreCase = true) } }
+            val betaSetting = Regex("""^\s*SET\s+(portal|agentUID|CACHE-\S+)\s+""", RegexOption.IGNORE_CASE)
+            val carried = betaConfig.readLines().filterNot { betaSetting.containsMatchIn(it) }
             configWtf.parentFile?.mkdirs()
             writeAtomically(configWtf, carried.joinToString("\n", postfix = "\n"))
         }
@@ -88,14 +88,15 @@ internal object WowGameConfig {
             setting.matchEntire(line)?.takeIf { it.groupValues[1].equals(name, true) }?.groupValues?.get(2) }
         val current = value("gxApi")?.uppercase()?.takeIf { it == "D3D11" || it == "D3D12" }
         // 1.1.9: WoW leaves a CVar at its default out of the file, so no line is 100% ("1"), not "unknown".
+        fun validScale(value: String): Boolean = value.toDoubleOrNull()?.let { it > 0.0 && it <= 4.0 } == true
         val written = value("renderScale")
-        val scale = if (written == null) "1" else written.takeIf { it.toDoubleOrNull()?.let { v -> v > 0.0 && v <= 4.0 } == true }
+        val scale = if (written == null) "1" else written.takeIf(::validScale)
         val noted = java.util.Properties()
         runCatching { if (memory.isFile) memory.inputStream().use { noted.load(it) } }
         val before = noted.toMap()
         if (current != null && scale != null) noted.setProperty(current, scale)
         var result = lines
-        val wanted = noted.getProperty(api)
+        val wanted = noted.getProperty(api)?.takeIf(::validScale)
         if (current != null && current != api && wanted != null && wanted != scale) {
             var replaced = false
             result = lines.mapNotNull { line ->

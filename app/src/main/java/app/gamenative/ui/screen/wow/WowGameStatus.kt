@@ -15,9 +15,9 @@ internal data class WowGameStatus(val executable: Boolean, val data: Boolean, va
     companion object {
         fun scan(root: File): WowGameStatus {
             val build = File(root, ".build.info")
-            val present = build.exists()
-            val product = if (build.isFile) WowClientDownloader.readBuildInfo(build)?.get("Product").orEmpty().trim() else ""
-            return WowGameStatus(File(root, "${WowClientDownloader.FLAVOR_DIR}/Wow-ARM64.exe").exists(),
+            val present = build.isFile
+            val product = if (present) WowClientDownloader.readBuildInfo(build)?.get("Product").orEmpty().trim() else ""
+            return WowGameStatus(File(root, "${WowClientDownloader.FLAVOR_DIR}/Wow-ARM64.exe").isFile,
                 File(root, "Data").let { it.exists() && it.listFiles()?.isNotEmpty() == true },
                 present, product)
         }

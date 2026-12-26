@@ -59,7 +59,7 @@ object WowClientDownloader {
     /** Products listed in [buildInfo] (both the beta and the full release after an in-place upgrade). */
     fun installedProducts(buildInfo: File): Set<String> = runCatching {
         val lines = buildInfo.readLines().filter { it.isNotBlank() }
-        val header = lines.first().split("|").map { it.substringBefore("!") }
+        val header = lines.first().removePrefix("\uFEFF").split("|").map { it.substringBefore("!") }
         lines.drop(1).mapNotNull { header.zip(it.split("|")).toMap()["Product"]?.takeIf { p -> p.isNotBlank() } }.toSet()
     }.getOrDefault(emptySet())
 
@@ -75,7 +75,7 @@ object WowClientDownloader {
     fun region(gameRoot: File): String {
         val rows = runCatching {
             val lines = File(gameRoot, ".build.info").readLines().filter { it.isNotBlank() }
-            val header = lines.first().split("|").map { it.substringBefore("!") }
+            val header = lines.first().removePrefix("\uFEFF").split("|").map { it.substringBefore("!") }
             lines.drop(1).map { header.zip(it.split("|")).toMap() }
         }.getOrDefault(emptyList())
         val index = productRowIndex(rows, TARGET_PRODUCT).takeIf { it >= 0 } ?: productRowIndex(rows, LEGACY_PRODUCT)
@@ -212,7 +212,11 @@ object WowClientDownloader {
                             sizes = LongArray(count)
                             if (keep) { keys = ByteArray(count * 16); priorities = ByteArray(count) }
                             entry = ByteArray(entrySize)
-                            stage = if (count > 0) 1 else 2
+                            stage = when {
+                                count > 0 -> 1
+                                tagCount > 0 -> 2
+                                else -> 5
+                            }
                         }
                     }
                     1 -> {
@@ -238,7 +242,7 @@ object WowClientDownloader {
                             name.reset()
                             mask = ByteArray(maskSize).also { (if (tag in selected) masks else otherMasks).getOrPut(type) { mutableListOf() } += it }
                             maskPos = 0
-                            stage = 4
+                            stage = if (maskSize > 0) 4 else if (++tagsRead == tagCount) 5 else 2
                         }
                     }
                     4 -> {
@@ -467,7 +471,7 @@ object WowClientDownloader {
         indicesDir.mkdirs()
         val required = (cdnConfig["archives"].orEmpty() + cdnConfig["file-index"].orEmpty()).distinct()
         required.forEach { requireKey(it) }
-        val missing = required.filter { !File(indicesDir, "$it.index").isFile }
+        val missing = required.filterNot { indexExists(File(indicesDir, "$it.index")) }
         if (missing.isEmpty()) return
         val done = AtomicInteger()
         val meter = TransferMeter()
@@ -476,7 +480,9 @@ object WowClientDownloader {
         try {
             missing.map { hash ->
                 pool.submit {
-                    cdn.fetch("data", "$hash.index", onBytes = meter::add)?.let { writeAtomically(File(indicesDir, "$hash.index"), it) }
+                    val index = cdn.fetch("data", "$hash.index", onBytes = meter::add)
+                        ?.takeIf { it.isNotEmpty() } ?: throw IOException("Missing archive index: $hash")
+                    writeAtomically(File(indicesDir, "$hash.index"), index)
                     val count = done.incrementAndGet()
                     if (meter.due() || count == missing.size) onStatus(Text.indexes(count, missing.size, meter.speed()).first)
                 }
@@ -496,7 +502,7 @@ object WowClientDownloader {
     internal fun upsertBuildInfo(buildInfo: File, target: VersionCheckResult, region: String? = null) {
         val lines = buildInfo.takeIf { it.isFile }?.readLines()?.filter { it.isNotBlank() }?.ifEmpty { null }
             ?: listOf(BUILD_INFO_HEADER.joinToString("|"))
-        val headerCells = lines.first().split("|").toMutableList()
+        val headerCells = lines.first().removePrefix("\uFEFF").split("|").toMutableList()
         val names = headerCells.map { it.substringBefore("!") }.toMutableList()
         val rows = lines.drop(1).map { line -> names.zip(line.split("|")).toMap() }
         for (column in BUILD_INFO_HEADER) {
@@ -764,6 +770,7 @@ object WowClientDownloader {
             val base = requireKey(key.substringBefore('.')).lowercase(java.util.Locale.ROOT)
             var failure: IOException? = null
             var missing = false
+            var lengthUnknown = false
             for (host in tryHosts) {
                 if (!HOST_PATTERN.matches(host) || host in untrustedHosts) continue
                 val scheme = if (host.substringBefore(':') in LOOPBACK_HOSTS) "http" else "https"
@@ -771,7 +778,10 @@ object WowClientDownloader {
                 try {
                     Net.http.newCall(request).execute().use { response ->
                         when {
-                            response.isSuccessful -> return response.header("Content-Length")?.toLongOrNull() ?: -1L
+                            response.isSuccessful -> {
+                                response.header("Content-Length")?.toLongOrNull()?.takeIf { it >= 0L }?.let { return it }
+                                lengthUnknown = true
+                            }
                             response.code == 403 || response.code == 404 -> missing = true
                             else -> failure = IOException("HTTP ${response.code} from $host")
                         }
@@ -785,6 +795,7 @@ object WowClientDownloader {
                     failure = e
                 }
             }
+            if (lengthUnknown) return -1L
             if (missing) return null
             throw failure ?: IOException("No CDN hosts in .build.info")
         }
@@ -894,7 +905,9 @@ object WowClientDownloader {
     }
 
     private class EncodingLookup(private val cdn: Cdn, private val ekey: String) {
-        private data class Chunk(val encodedOffset: Long, val encodedSize: Int, val decodedOffset: Long, val decodedSize: Int)
+        private data class Chunk(val encodedOffset: Long, val encodedSize: Int, val decodedOffset: Long, val decodedSize: Int) {
+            var mode: Char? = null
+        }
 
         private val chunks: List<Chunk> = parseChunkTable(ByteBuffer.wrap(fetchEncoded(0, 8)).getInt(4))
 
@@ -917,6 +930,10 @@ object WowClientDownloader {
         private var cachedData: ByteArray = ByteArray(0)
 
         private fun read(start: Long, length: Int): ByteArray {
+            val end = chunks.lastOrNull()?.let { it.decodedOffset + it.decodedSize } ?: 0L
+            if (start < 0L || length < 0 || start > end || length > end - start) {
+                throw IOException("Encoding data ends before the requested interval")
+            }
             val out = ByteArray(length)
             var written = 0
             for (chunk in chunks) {
@@ -924,7 +941,7 @@ object WowClientDownloader {
                 if (chunkEnd <= start || chunk.decodedOffset >= start + length) continue
                 val from = maxOf(start, chunk.decodedOffset) - chunk.decodedOffset
                 val count = (minOf(start + length, chunkEnd) - chunk.decodedOffset - from).toInt()
-                val mode = fetchEncoded(chunk.encodedOffset, 1)[0].toInt().toChar()
+                val mode = chunk.mode ?: fetchEncoded(chunk.encodedOffset, 1)[0].toInt().toChar().also { chunk.mode = it }
                 val bytes = if (mode == 'N') {
                     fetchEncoded(chunk.encodedOffset + 1 + from, count)
                 } else {
@@ -933,6 +950,7 @@ object WowClientDownloader {
                 bytes.copyInto(out, written)
                 written += count
             }
+            if (written != length) throw IOException("Incomplete encoding data")
             return out
         }
 
@@ -977,16 +995,18 @@ object WowClientDownloader {
         }
     }
 
+    private fun indexExists(file: File): Boolean = file.isFile && file.length() > 0L
+
     private class ArchiveLocator(private val cdn: Cdn, private val gameRoot: File, private val archives: List<String>) {
         fun read(ekey: String, beforeRead: () -> Unit = {}, onSize: (Long) -> Unit = {}, onBytes: ((Long) -> Unit)? = null): ByteArray? {
             for (archive in archives) {
                 requireKey(archive)
                 beforeRead()
                 val local = File(gameRoot, "Data/indices/$archive.index")
-                val index = if (local.isFile) {
+                val index = if (indexExists(local)) {
                     local.readBytes()
                 } else {
-                    val fetched = cdn.fetch("data", "$archive.index") ?: continue
+                    val fetched = cdn.fetch("data", "$archive.index")?.takeIf { it.isNotEmpty() } ?: continue
                     beforeRead()
                     local.parentFile?.mkdirs()
                     writeAtomically(local, fetched)
@@ -1016,7 +1036,7 @@ object WowClientDownloader {
     internal fun activeBuild(buildInfo: File, product: String = TARGET_PRODUCT): Map<String, String> {
         check(buildInfo.isFile) { "Missing .build.info in ${buildInfo.parent}" }
         val lines = buildInfo.readLines().filter { it.isNotBlank() }
-        val header = lines.first().split("|").map { it.substringBefore("!") }
+        val header = lines.first().removePrefix("\uFEFF").split("|").map { it.substringBefore("!") }
         val rows = lines.drop(1).map { header.zip(it.split("|")).toMap() }
         return rows.getOrNull(productRowIndex(rows, product))
             ?: rows.firstOrNull { it["Active"] == "1" }
@@ -1026,7 +1046,7 @@ object WowClientDownloader {
 
     internal fun parseConfig(text: String): Map<String, List<String>> =
         text.lines().filter { "=" in it && !it.startsWith("#") }.associate { line ->
-            line.substringBefore("=").trim() to line.substringAfter("=").trim().split(" ").filter { it.isNotEmpty() }
+            line.substringBefore("=").trim() to line.substringAfter("=").trim().split(' ', '\t').filter { it.isNotEmpty() }
         }
 
     private fun parseInstall(data: ByteArray): List<InstallEntry> {
@@ -1060,20 +1080,27 @@ object WowClientDownloader {
     private fun blteDecode(data: ByteArray) = ByteArrayOutputStream(data.size).also { blteDecode(data, it) }.toByteArray()
 
     internal fun blteDecode(data: ByteArray, out: OutputStream) {
-        check(String(data, 0, 4) == "BLTE") { "Not BLTE data" }
+        if (data.size < 9 || ByteBuffer.wrap(data).int != 0x424c5445) throw IOException("Not complete BLTE data")
         val buffer = ByteBuffer.wrap(data)
         val headerSize = buffer.getInt(4)
         if (headerSize == 0) {
             out.write(decodeChunk(data.copyOfRange(8, data.size)))
             return
         }
+        if (headerSize !in 12..data.size) throw IOException("Invalid BLTE header size")
         val count = buffer.getInt(8) and 0xFFFFFF
+        if (count !in 1..(headerSize - 12) / 24) throw IOException("Invalid BLTE chunk table")
         var offset = headerSize
         for (i in 0 until count) {
             val compressedSize = buffer.getInt(12 + i * 24)
-            out.write(decodeChunk(data.copyOfRange(offset, offset + compressedSize)))
+            val decodedSize = buffer.getInt(16 + i * 24)
+            if (compressedSize !in 1..data.size - offset) throw IOException("Truncated BLTE chunk")
+            val decoded = decodeChunk(data.copyOfRange(offset, offset + compressedSize))
+            if (decoded.size != decodedSize) throw IOException("BLTE chunk decoded size mismatch")
+            out.write(decoded)
             offset += compressedSize
         }
+        if (offset != data.size) throw IOException("Unexpected trailing BLTE data")
     }
 
     private fun decodeChunk(chunk: ByteArray): ByteArray {
