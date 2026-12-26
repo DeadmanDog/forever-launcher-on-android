@@ -12,9 +12,9 @@
 
 **New feature.** Gamepad input hides the WoW cursor. Mouse, touch and mouse-mapped analog input show it again. Pointer warps requested by the game preserve the current visibility state.
 
-**Device support.** RedMagic 12 Pro (Adreno 850) uses its own bundled TurnRIP A850 Compatibility driver. RedMagic 11 Pro (Adreno 840) uses its bundled TurnRIP A840 driver. The runtime packages are carried forward from 1.4.7.
+**Hardware support.** Forever Launcher targets 64-bit ARM Android devices. Qualcomm Adreno 840 and Adreno 850 have dedicated bundled TurnRIP drivers, selected using the detected GPU model.
 
-**Validation.** The signed `modernRelease` build passed 1,396 JVM tests. The 42 fixes are documented in the [1.4.8 regression report](WOW_RUNTIME_REGRESSIONS_1.4.8.md) and [1.4.9 regression report](WOW_RUNTIME_REGRESSIONS_1.4.9.md), with 43 regression cases that failed before the fixes and passed afterward. Device validation for 1.5.0 is pending.
+**Validation.** The signed `modernRelease` build passed 1,396 JVM tests. The 42 fixes are documented in the [1.4.8 regression report](WOW_RUNTIME_REGRESSIONS_1.4.8.md) and [1.4.9 regression report](WOW_RUNTIME_REGRESSIONS_1.4.9.md), with 43 regression cases that failed before the fixes and passed afterward.
 
 ## Forever Launcher 1.4.7
 

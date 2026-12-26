@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="GPL-3.0">
 </p>
 
-**An unofficial Android launcher for World of Warcraft: Forever, with dedicated support for RedMagic 11 Pro (Adreno 840) and RedMagic 12 Pro (Adreno 850).** Tap the icon, press Play, and Blizzard's own Windows ARM64 client runs natively on the phone: no PC, no streaming, no x86 emulation.
+**An unofficial launcher for World of Warcraft: Forever on 64-bit ARM Android, with dedicated Vulkan drivers for Qualcomm Adreno 840 and Adreno 850 GPUs.** Tap the icon, press Play, and Blizzard's own Windows ARM64 client runs natively on the phone: no PC, no streaming, no x86 emulation.
 
 **[📥 Download the latest APK](https://github.com/DeadmanDog/forever-launcher-on-android/releases/latest)** · [Installation](#installation) · [Features](#features) · [Building](#building) · [Credits](#credits) · [☕ Support](#support)
 
@@ -31,18 +31,19 @@
 
 ---
 
-## 📱 Devices
+## 📱 Hardware compatibility
 
-| Device | Status |
+- **CPU:** 64-bit ARM (`arm64-v8a`).
+- **GPU:** Qualcomm Adreno with a compatible Vulkan driver. Adreno 840 and Adreno 850 have dedicated bundled drivers.
+- **Android:** Android 10 or later.
+- **Storage:** About 4 GB for the launcher and its Windows environment, plus about 47 GB for the full game.
+
+| GPU | Bundled Vulkan driver |
 | :--- | :--- |
-| RedMagic 11 Pro (Snapdragon 8 Elite Gen 5 / Adreno 840) | Tested, the main development device |
-| **RedMagic 12 Pro (Adreno 850)** | Supported with the bundled **TurnRIP A850 Compatibility** driver |
-| Other Snapdragon 8 Elite / Adreno 8xx phones and handhelds | Expected to work, not tested |
+| Qualcomm Adreno 840 | TurnRIP A840 |
+| Qualcomm Adreno 850 | TurnRIP A850 Compatibility |
 
-Requirements:
-- Snapdragon 8 Elite class SoC with an Adreno 8xx GPU. The bundled TurnRIP driver targets Adreno 8xx; on an Adreno 850 the app installs and uses TurnRIP A850 instead.
-- Android 10 or newer, 64-bit.
-- About 4 GB for the app and its Windows environment, plus room for the game data: about 47 GB for the full game (the same as a Battle.net install on a PC).
+The launcher selects the bundled driver using the detected GPU model.
 
 ---
 
